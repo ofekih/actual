@@ -173,7 +173,7 @@ export function AISettings() {
                 style={{
                   marginTop: 10,
                   padding: 10,
-                  backgroundColor: 'var(--color-background)',
+                  backgroundColor: theme.background,
                   borderRadius: 4,
                 }}
               >

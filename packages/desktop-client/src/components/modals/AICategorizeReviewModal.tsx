@@ -221,7 +221,7 @@ export function AICategorizeReviewModal(props: AICategorizeReviewModalProps) {
                         style={{
                           width: `${((currentProgress - 1) / initialTotal) * 100}%`,
                           height: '100%',
-                          backgroundColor: theme.formInputTextHighlight,
+                          backgroundColor: theme.accent,
                           transition: 'width 0.3s ease',
                         }}
                       />
