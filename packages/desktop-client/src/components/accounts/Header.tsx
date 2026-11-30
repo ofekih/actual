@@ -902,6 +902,7 @@ function MileageWidget({ accountId }: { accountId: string }) {
           flexDirection: 'row',
           alignItems: 'center',
           gap: 6,
+          // oxlint-disable-next-line actual/no-color-literals
           boxShadow: '0 1px 2px rgba(0, 0, 0, 0.05)',
         }}
         onPress={() => setIsOpen(true)}
