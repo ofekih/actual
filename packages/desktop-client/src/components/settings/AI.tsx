@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
 
-import { ButtonWithLoading } from '@actual-app/components/button';
+import { Button, ButtonWithLoading } from '@actual-app/components/button';
 import { baseInputStyle, Input } from '@actual-app/components/input';
 import { Text } from '@actual-app/components/text';
 import { theme } from '@actual-app/components/theme';
@@ -17,6 +17,7 @@ import { Setting } from './UI';
 export function AISettings() {
   const { t } = useTranslation();
   const [apiKey, setApiKey] = useSyncedPref('geminiApiKey');
+  const [draftApiKey, setDraftApiKey] = useState<string | null>(null);
   const [customInstructions, setCustomInstructions] = useSyncedPref(
     'geminiCustomInstructions',
   );
@@ -29,6 +30,19 @@ export function AISettings() {
   const [testResult, setTestResult] = useState<string | null>(null);
 
   const isBackgroundEnabled = aiBackgroundCategorize !== 'false';
+
+  const displayedApiKey = draftApiKey ?? apiKey ?? '';
+  const trimmedDraftApiKey = displayedApiKey.trim();
+  const hasUnsavedApiKey =
+    draftApiKey !== null && trimmedDraftApiKey !== (apiKey || '').trim();
+
+  const onSaveApiKey = () => {
+    if (!hasUnsavedApiKey) {
+      return;
+    }
+    setApiKey(trimmedDraftApiKey);
+    setDraftApiKey(null);
+  };
 
   const onTestConnection = async () => {
     setIsTesting(true);
@@ -117,14 +131,31 @@ export function AISettings() {
             >
               <Input
                 type="password"
-                value={apiKey || ''}
+                name="gemini-api-key"
+                autoComplete="off"
+                spellCheck={false}
+                data-1p-ignore
+                data-lpignore="true"
+                data-bwignore="true"
+                data-form-type="other"
+                value={displayedApiKey}
                 placeholder={t('Enter Gemini API Key')}
-                onChange={e => setApiKey(e.currentTarget.value)}
+                onChange={e => setDraftApiKey(e.currentTarget.value)}
+                onEnter={onSaveApiKey}
+                onEscape={() => setDraftApiKey(null)}
                 style={{ width: 300 }}
               />
+              <Button
+                variant={hasUnsavedApiKey ? 'primary' : 'normal'}
+                isDisabled={!hasUnsavedApiKey}
+                onPress={onSaveApiKey}
+              >
+                <Trans>Save</Trans>
+              </Button>
               <ButtonWithLoading
                 onPress={onTestConnection}
                 isLoading={isTesting}
+                isDisabled={hasUnsavedApiKey}
               >
                 <Trans>Test Connection</Trans>
               </ButtonWithLoading>
@@ -148,7 +179,7 @@ export function AISettings() {
                 style={{
                   marginTop: 10,
                   padding: 10,
-                  backgroundColor: 'var(--color-background)',
+                  backgroundColor: theme.background,
                   borderRadius: 4,
                 }}
               >

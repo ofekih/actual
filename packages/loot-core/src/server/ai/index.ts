@@ -10,7 +10,8 @@ export async function getGeminiApiKey(): Promise<string | null> {
     'SELECT value FROM preferences WHERE id = ?',
     ['geminiApiKey'],
   );
-  return row ? row.value : null;
+  const trimmed = row?.value?.trim();
+  return trimmed ? trimmed : null;
 }
 
 /**
