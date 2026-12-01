@@ -70,6 +70,7 @@ describe('MCP OAuth 2.1 and discovery endpoints', () => {
     expect(prm.status).toBe(200);
     expect(prm.body).toEqual({
       resource: 'https://budget.example.com/mcp',
+      resource_name: 'NO Finances',
       authorization_servers: ['https://budget.example.com'],
       bearer_methods_supported: ['header'],
       scopes_supported: ['mcp:read', 'mcp:write'],
@@ -99,6 +100,14 @@ describe('MCP OAuth 2.1 and discovery endpoints', () => {
       : String(iconRes.text ?? '');
     expect(svgText).toContain('<svg');
     expect(svgText).toContain('<polygon');
+
+    const pngRes = await request(app).get('/mcp/icon.png');
+    expect(pngRes.status).toBe(200);
+    expect(pngRes.headers['content-type']).toContain('image/png');
+    expect(Buffer.isBuffer(pngRes.body)).toBe(true);
+    expect(pngRes.body.subarray(0, 4)).toEqual(
+      Buffer.from([0x89, 0x50, 0x4e, 0x47]),
+    );
   });
 
   it('returns 401 with WWW-Authenticate resource_metadata when unauthenticated', async () => {
@@ -272,7 +281,15 @@ describe('MCP OAuth 2.1 and discovery endpoints', () => {
         },
       });
     expect(mcpInit.status).toBe(200);
-    expect(mcpInit.body.result.serverInfo.name).toBe('actual-budget');
+    expect(mcpInit.body.result.serverInfo.name).toBe('NO Finances');
+    expect(mcpInit.body.result.serverInfo.title).toBe('NO Finances');
+    expect(mcpInit.body.result.serverInfo.icons[0]).toMatchObject({
+      mimeType: 'image/png',
+      sizes: ['128x128'],
+    });
+    expect(mcpInit.body.result.serverInfo.icons[0].src).toMatch(
+      /\/mcp\/icon\.png$/,
+    );
 
     const readToolsList = await request(app)
       .post('/mcp')

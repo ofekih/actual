@@ -1,6 +1,6 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 
-import { MCP_SERVER_ICON_DATA_URI } from './icon';
+import { MCP_SERVER_ICON_PNG_DATA_URI } from './icon';
 
 export const CSP_MONTH_UI_URI = 'ui://actual-budget/csp-month.html';
 export const NET_WORTH_UI_URI = 'ui://actual-budget/net-worth.html';
@@ -65,7 +65,7 @@ function initMcpAppBridge(onData) {
     id: reqId++,
     method: 'ui/initialize',
     params: {
-      appInfo: { name: 'actual-budget-ui', version: '1.0.0' },
+      appInfo: { name: 'NO Finances', version: '1.0.0' },
       appCapabilities: {},
       protocolVersion: '2026-01-26'
     }
@@ -161,7 +161,7 @@ body {
 
 const BRAND_ICON_IMG =
   '<img class="brand-icon" src="' +
-  MCP_SERVER_ICON_DATA_URI +
+  MCP_SERVER_ICON_PNG_DATA_URI +
   '" alt="NO Finances" />';
 
 export const CSP_MONTH_APP_HTML = `<!DOCTYPE html>

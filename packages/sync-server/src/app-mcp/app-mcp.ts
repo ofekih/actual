@@ -4,6 +4,7 @@ import path from 'node:path';
 import {
   BudgetEngine,
   handleMcpHttpRequest,
+  MCP_SERVER_ICON_PNG_BUFFER,
   MCP_SERVER_ICON_SVG,
 } from '@actual-app/mcp';
 import type { BudgetAuthConfig } from '@actual-app/mcp';
@@ -155,6 +156,7 @@ function sendProtectedResourceMetadata(req: Request, res: Response): void {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.status(200).json({
     resource: `${baseUrl}/mcp`,
+    resource_name: 'NO Finances',
     authorization_servers: [baseUrl],
     bearer_methods_supported: ['header'],
     scopes_supported: SUPPORTED_SCOPES,
@@ -293,7 +295,13 @@ mcpApp.post(
   },
 );
 
-// Public SVG icon for MCP clients (serverInfo.icons) and OAuth consent favicon
+// Public PNG & SVG icons for MCP clients (serverInfo.icons) and OAuth consent favicon
+mcpApp.get('/icon.png', (_req, res) => {
+  res.setHeader('Content-Type', 'image/png');
+  res.setHeader('Cache-Control', 'public, max-age=86400');
+  res.status(200).send(MCP_SERVER_ICON_PNG_BUFFER);
+});
+
 mcpApp.get('/icon.svg', (_req, res) => {
   res.setHeader('Content-Type', 'image/svg+xml; charset=utf-8');
   res.setHeader('Cache-Control', 'public, max-age=86400');

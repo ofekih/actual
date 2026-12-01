@@ -72,7 +72,7 @@ export function createActualMcpServer(
 
   const server = new McpServer(
     {
-      name: 'actual-budget',
+      name: 'NO Finances',
       title: 'NO Finances',
       version,
       description:

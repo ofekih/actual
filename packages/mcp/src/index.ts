@@ -42,6 +42,9 @@ export type { McpHttpRequest } from './http';
 export {
   buildServerIcons,
   MCP_SERVER_ICON_DATA_URI,
+  MCP_SERVER_ICON_PNG_BASE64,
+  MCP_SERVER_ICON_PNG_BUFFER,
+  MCP_SERVER_ICON_PNG_DATA_URI,
   MCP_SERVER_ICON_SVG,
 } from './icon';
 export type { McpServerIcon } from './icon';

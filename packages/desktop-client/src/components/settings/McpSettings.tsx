@@ -70,7 +70,7 @@ export function McpSettings() {
   const antigravityConfig = JSON.stringify(
     {
       mcpServers: {
-        'actual-budget': {
+        'NO Finances': {
           serverUrl: mcpUrl,
         },
       },
@@ -78,7 +78,7 @@ export function McpSettings() {
     null,
     2,
   );
-  const claudeCodeCommand = `claude mcp add --transport http actual-budget ${mcpUrl}`;
+  const claudeCodeCommand = `claude mcp add --transport http no-finances ${mcpUrl}`;
 
   async function copyText(target: CopyTarget, value: string) {
     try {

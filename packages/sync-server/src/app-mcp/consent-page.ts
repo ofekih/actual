@@ -36,6 +36,7 @@ export function renderConsentPage(params: ConsentPageParams): string {
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <link rel="icon" type="image/png" sizes="128x128" href="/mcp/icon.png" />
   <link rel="icon" type="image/svg+xml" href="/mcp/icon.svg" />
   <title>Authorize MCP Client — NO Finances</title>
   <style>

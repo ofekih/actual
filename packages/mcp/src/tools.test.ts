@@ -869,9 +869,17 @@ describe('MCP tools', () => {
       });
       expect(postResp.status).toBe(200);
       const json = (await postResp.json()) as {
-        result?: { serverInfo?: { name?: string } };
+        result?: {
+          serverInfo?: {
+            name?: string;
+            title?: string;
+            icons?: Array<{ mimeType?: string }>;
+          };
+        };
       };
-      expect(json.result?.serverInfo?.name).toBe('actual-budget');
+      expect(json.result?.serverInfo?.name).toBe('NO Finances');
+      expect(json.result?.serverInfo?.title).toBe('NO Finances');
+      expect(json.result?.serverInfo?.icons?.[0]?.mimeType).toBe('image/png');
     } finally {
       await new Promise<void>(resolve => server.close(() => resolve()));
     }
