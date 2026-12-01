@@ -73,6 +73,7 @@ export type SyncedPrefs = Partial<
     | `learn-categories`
     | 'geminiApiKey'
     | 'geminiCustomInstructions'
+    | 'aiBackgroundCategorize'
     | 'autohubApiKey'
     | 'csp-account-types'
     | 'csp-user-birth-date'

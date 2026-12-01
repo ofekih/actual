@@ -9,6 +9,7 @@ import { View } from '@actual-app/components/view';
 import { send } from '@actual-app/core/platform/client/connection';
 import { css } from '@emotion/css';
 
+import { Checkbox } from '#components/forms';
 import { useSyncedPref } from '#hooks/useSyncedPref';
 
 import { Setting } from './UI';
@@ -20,10 +21,15 @@ export function AISettings() {
   const [customInstructions, setCustomInstructions] = useSyncedPref(
     'geminiCustomInstructions',
   );
+  const [aiBackgroundCategorize, setAiBackgroundCategorize] = useSyncedPref(
+    'aiBackgroundCategorize',
+  );
   const [isTesting, setIsTesting] = useState(false);
   const [isCategorizing, setIsCategorizing] = useState(false);
   const [isSeeding, setIsSeeding] = useState(false);
   const [testResult, setTestResult] = useState<string | null>(null);
+
+  const isBackgroundEnabled = aiBackgroundCategorize !== 'false';
 
   const displayedApiKey = draftApiKey ?? apiKey ?? '';
   const trimmedDraftApiKey = displayedApiKey.trim();
@@ -225,6 +231,34 @@ export function AISettings() {
             <strong>Custom AI Instructions</strong> allow you to guide how
             Gemini categorizes your transactions. These instructions are
             appended to the system prompt.
+          </Trans>
+        </Text>
+      </Setting>
+      <Setting
+        primaryAction={
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+            <Checkbox
+              id="ai-background-categorize"
+              checked={isBackgroundEnabled}
+              onChange={e =>
+                setAiBackgroundCategorize(e.target.checked ? 'true' : 'false')
+              }
+            />
+            <label
+              htmlFor="ai-background-categorize"
+              style={{ userSelect: 'none', cursor: 'pointer' }}
+            >
+              <Trans>Auto-categorize new transactions in the background</Trans>
+            </label>
+          </View>
+        }
+      >
+        <Text>
+          <Trans>
+            <strong>Background Categorization</strong> quietly prepares AI
+            category drafts (up to 30 at a time) when new uncategorized
+            transactions arrive, so the review page opens instantly. Nothing is
+            saved until you confirm.
           </Trans>
         </Text>
       </Setting>
