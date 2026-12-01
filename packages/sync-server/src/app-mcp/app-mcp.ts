@@ -5,6 +5,7 @@ import {
   BudgetEngine,
   buildServerIcons,
   handleMcpHttpRequest,
+  MCP_SERVER_ICON_64_PNG_DATA_URI,
   MCP_SERVER_ICON_PNG_BUFFER,
   MCP_SERVER_ICON_SVG,
   MCP_SERVER_VERSION,
@@ -190,6 +191,7 @@ wellKnownApp.get('/oauth-authorization-server', (req, res) => {
     code_challenge_methods_supported: ['S256'],
     scopes_supported: SUPPORTED_SCOPES,
     client_id_metadata_document_supported: true,
+    logo_uri: MCP_SERVER_ICON_64_PNG_DATA_URI,
   });
 });
 

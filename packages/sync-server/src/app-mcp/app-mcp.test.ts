@@ -91,6 +91,7 @@ describe('MCP OAuth 2.1 and discovery endpoints', () => {
       scopes_supported: ['mcp:read', 'mcp:write'],
       client_id_metadata_document_supported: true,
     });
+    expect(asm.body.logo_uri).toMatch(/^data:image\/png;base64,/);
 
     const iconRes = await request(app).get('/mcp/icon.svg');
     expect(iconRes.status).toBe(200);
