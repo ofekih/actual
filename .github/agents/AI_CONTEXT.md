@@ -72,7 +72,14 @@ Renaming these groups silently changes behavior.
 - **Demo Mode** (`server/budgetfiles/demo-mode.ts`, `DemoModeModal`): clones the open budget with synthetic balances and a limited history window for sharing.
 - **Account types:** the bank-sync linking modal and account tables include a CSP account type dropdown that writes `csp-account-types`; the sidebar groups accounts by these types.
 
-## 4. LLM Instructions
+## 4. MCP Server (Read-Only, Phase 1)
+
+- **Package:** `packages/mcp` (`@actual-app/mcp`) wraps this fork's `@actual-app/api` (including CSP read methods `getCspCategories`, `getCspCategoryGroups`, `getCspTargets` in `packages/api/methods.ts`) with a serialized `BudgetEngine` (`budget-engine.ts`) and 11 read-only tools (`tools.ts`), including first-class `get_csp_month` (with forward amortization and auto Guilt-Free math in `csp-math.ts`), `get_net_worth`, `search_transactions`, `get_spending_summary`, and `run_aql_query`.
+- **Transports:**
+  - **Local `stdio`:** `packages/mcp/dist/stdio.js` (`actual-mcp` binary).
+  - **Remote Streamable HTTP + OAuth 2.1:** Mounted on `sync-server` (`packages/sync-server/src/app-mcp/app-mcp.ts`) at `/.well-known/oauth-protected-resource`, `/.well-known/oauth-protected-resource/mcp`, `/.well-known/oauth-authorization-server`, and `/mcp` (stateless JSON Streamable HTTP for Cloud Run compatibility). Supports OAuth 2.1 (DCR + CIMD + PKCE S256, persisted in `account.sqlite` `mcp_oauth_*` tables, authenticating against the Actual server password via `loginWithPassword`) as well as optional static Bearer token (`ACTUAL_MCP_TOKEN`). Controlled by `ACTUAL_MCP_ENABLED` (default `true`).
+
+## 5. LLM Instructions
 
 - **Do not assume things:** If requirements are ambiguous, query the user.
 - **No unsolicited code changes:** Unless explicitly requested, do not modify code. Propose plans and brainstorm first.

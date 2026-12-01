@@ -18,6 +18,7 @@ COPY packages/desktop-electron/package.json packages/desktop-electron/package.js
 COPY packages/docs/package.json packages/docs/package.json
 COPY packages/eslint-plugin-actual/package.json packages/eslint-plugin-actual/package.json
 COPY packages/loot-core/package.json packages/loot-core/package.json
+COPY packages/mcp/package.json packages/mcp/package.json
 COPY packages/mobile-client/package.json packages/mobile-client/package.json
 COPY packages/sync-server/package.json packages/sync-server/package.json
 COPY packages/plugins-service/package.json packages/plugins-service/package.json
@@ -45,15 +46,21 @@ RUN git -c init.defaultBranch=master init -q \
 
 RUN yarn build:server
 
-# Focus the workspaces in production mode (including @actual-app/web you just built)
+# Focus the workspaces in production mode (including @actual-app/web, @actual-app/mcp, and @actual-app/api you just built)
 RUN yarn workspaces focus @actual-app/sync-server --production
 
-# Remove symbolic links for @actual-app/web and @actual-app/sync-server
-RUN rm -rf ./node_modules/@actual-app/web ./node_modules/@actual-app/sync-server
+# Remove symbolic links for workspace packages so we can copy built artifacts directly
+RUN rm -rf ./node_modules/@actual-app/web ./node_modules/@actual-app/sync-server ./node_modules/@actual-app/mcp ./node_modules/@actual-app/api ./node_modules/@actual-app/core
 
-# Copy in the @actual-app/web artifacts manually, so we don't need the entire packages folder
+# Copy in the built workspace artifacts manually, so we don't need the entire packages folder
 COPY ./packages/desktop-client/package.json ./node_modules/@actual-app/web/package.json
 RUN cp -r ./packages/desktop-client/build ./node_modules/@actual-app/web/build
+
+COPY ./packages/api/package.json ./node_modules/@actual-app/api/package.json
+RUN cp -r ./packages/api/dist ./node_modules/@actual-app/api/dist
+
+COPY ./packages/mcp/package.json ./node_modules/@actual-app/mcp/package.json
+RUN cp -r ./packages/mcp/dist ./node_modules/@actual-app/mcp/dist
 
 FROM node:24.22.1-bookworm-slim AS prod
 

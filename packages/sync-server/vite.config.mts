@@ -22,9 +22,10 @@ export default defineConfig({
   ssr: {
     target: 'node',
     // Inline workspace deps that ship as TS source. Anything else
-    // (express, better-sqlite3, bcrypt, @actual-app/web, etc.) stays
-    // external so Node resolves it at runtime.
+    // (express, better-sqlite3, bcrypt, @actual-app/web, @actual-app/mcp, etc.)
+    // stays external so Node resolves their built artifacts at runtime.
     noExternal: ['@actual-app/crdt'],
+    external: ['@actual-app/mcp', '@actual-app/api'],
   },
   build: {
     ssr: true,

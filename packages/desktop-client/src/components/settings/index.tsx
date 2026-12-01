@@ -40,6 +40,7 @@ import { ExperimentalFeatures } from './Experimental';
 import { ExportBudget } from './Export';
 import { FormatSettings } from './Format';
 import { LanguageSettings } from './LanguageSettings';
+import { McpSettings } from './McpSettings';
 import { RepairTransactions } from './RepairTransactions';
 import { ResetCache, ResetSync } from './Reset';
 import { SettingsBackButton } from './SettingsBackButton';
@@ -288,6 +289,7 @@ export function GeneralSettings() {
       <About />
       <ThemeSettings />
       <AISettings />
+      <McpSettings />
       {!isNarrowWidth && <SidebarSettings />}
       <FormatSettings />
       {isCurrencyExperimentalEnabled && <CurrencySettings />}
