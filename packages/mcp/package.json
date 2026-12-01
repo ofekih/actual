@@ -1,0 +1,43 @@
+{
+  "name": "@actual-app/mcp",
+  "version": "26.11.0",
+  "description": "Model Context Protocol (MCP) server for Actual Budget (NO Finances fork with CSP support)",
+  "license": "MIT",
+  "bin": {
+    "actual-mcp": "./dist/stdio.js"
+  },
+  "files": [
+    "@types",
+    "dist",
+    "README.md"
+  ],
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./@types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./@types/index.d.ts",
+      "development": "./src/index.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "vite build && tsgo --emitDeclarationOnly",
+    "test": "vitest --run",
+    "typecheck": "tsgo -b"
+  },
+  "dependencies": {
+    "@actual-app/api": "workspace:*",
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "zod": "^4.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.5",
+    "@typescript/native-preview": "beta",
+    "vite": "^8.3.4",
+    "vitest": "^5.0.4"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

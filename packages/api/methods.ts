@@ -14,6 +14,8 @@ import type { ImportableBudgetType } from '@actual-app/core/server/importers/ind
 import type { Query } from '@actual-app/core/shared/query';
 import type { ImportTransactionsOpts } from '@actual-app/core/types/api-handlers';
 import type {
+  CSPCategoryEntity,
+  CSPCategoryGroupEntity,
   DashboardPageEntity,
   DashboardWidgetEntity,
   ImportTransactionEntity,
@@ -24,7 +26,9 @@ import type {
 import type { SyncedPrefs } from '@actual-app/core/types/prefs';
 import type { EverythingButIdOptional } from '@actual-app/core/types/util';
 
-export { q } from './app/query';
+import { q } from './app/query';
+
+export { q };
 
 export async function runImport(
   budgetName: APIFileEntity['name'],
@@ -556,4 +560,36 @@ export function updateDashboard(
 
 export function copyDashboardWidget(id: string, targetDashboardPageId: string) {
   return send('dashboard-copy-widget', { id, targetDashboardPageId });
+}
+
+export async function getCspCategories(): Promise<CSPCategoryEntity[]> {
+  const result = (await send('api/query', {
+    query: q('csp_categories').select('*').serialize(),
+  })) as { data?: CSPCategoryEntity[] };
+  return result?.data ?? [];
+}
+
+export async function getCspCategoryGroups(): Promise<
+  CSPCategoryGroupEntity[]
+> {
+  const [categoriesResult, groupsResult] = (await Promise.all([
+    send('api/query', {
+      query: q('csp_categories').select('*').serialize(),
+    }),
+    send('api/query', {
+      query: q('csp_category_groups').select('*').serialize(),
+    }),
+  ])) as [{ data?: CSPCategoryEntity[] }, { data?: CSPCategoryGroupEntity[] }];
+
+  const categories = categoriesResult?.data ?? [];
+  const groups = groupsResult?.data ?? [];
+
+  return groups.map(group => ({
+    ...group,
+    categories: categories.filter(cat => cat.group === group.id),
+  }));
+}
+
+export function getCspTargets(month: string): Promise<Record<string, number>> {
+  return send('csp/get-targets', { month });
 }

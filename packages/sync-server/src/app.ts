@@ -16,6 +16,7 @@ import * as autohubApp from './app-autohub/app-autohub';
 import * as corsApp from './app-cors-proxy';
 import * as enableBankingApp from './app-enablebanking/app-enablebanking';
 import * as goCardlessApp from './app-gocardless/app-gocardless';
+import * as mcpApp from './app-mcp/app-mcp';
 import * as openidApp from './app-openid';
 import * as pluggai from './app-pluggyai/app-pluggyai';
 import * as secretApp from './app-secrets';
@@ -80,6 +81,11 @@ if (config.get('corsProxy.enabled')) {
 
 app.use('/admin', adminApp.handlers);
 app.use('/openid', openidApp.handlers);
+
+if (config.get('mcp.enabled')) {
+  app.use('/.well-known', mcpApp.wellKnownHandlers);
+  app.use('/mcp', mcpApp.handlers);
+}
 
 app.get('/mode', (req, res) => {
   res.send(config.get('mode'));

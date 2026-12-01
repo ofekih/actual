@@ -320,6 +320,52 @@ const configSchema = convict({
       env: 'ACTUAL_CORS_PROXY_ENABLED',
     },
   },
+  mcp: {
+    doc: 'Model Context Protocol (MCP) server configuration.',
+
+    enabled: {
+      doc: 'Enable the remote MCP server and OAuth 2.1 endpoints at /mcp.',
+      format: Boolean,
+      default: true,
+      env: 'ACTUAL_MCP_ENABLED',
+    },
+    token: {
+      doc: 'Optional static Bearer token for authenticating to /mcp without OAuth.',
+      format: String,
+      default: '',
+      env: 'ACTUAL_MCP_TOKEN',
+    },
+    syncId: {
+      doc: 'Optional default budget Sync ID for /mcp (auto-detected if omitted).',
+      format: String,
+      default: '',
+      env: 'ACTUAL_MCP_SYNC_ID',
+    },
+    publicUrl: {
+      doc: 'Optional public base URL for OAuth metadata (auto-detected from request headers if omitted).',
+      format: String,
+      default: '',
+      env: 'ACTUAL_MCP_PUBLIC_URL',
+    },
+    encryptionPassword: {
+      doc: 'Optional end-to-end budget encryption password if your budget is encrypted.',
+      format: String,
+      default: '',
+      env: 'ACTUAL_ENCRYPTION_PASSWORD',
+    },
+    dataDir: {
+      doc: 'Local cache directory for the MCP budget SQLite copy.',
+      format: String,
+      default: '',
+      env: 'ACTUAL_MCP_DATA_DIR',
+    },
+    syncTtlSeconds: {
+      doc: 'Seconds before /mcp pulls incremental updates from sync-server.',
+      format: 'nat',
+      default: 30,
+      env: 'ACTUAL_MCP_SYNC_TTL_SECONDS',
+    },
+  },
 });
 
 let configPath = null;
@@ -349,6 +395,8 @@ if (fs.existsSync(configPath)) {
 for (const [fileEnvVar, settingPath] of [
   ['ACTUAL_OPENID_CLIENT_SECRET_FILE', 'openId.client_secret'],
   ['ACTUAL_GITHUB_TOKEN_FILE', 'github.token'],
+  ['ACTUAL_MCP_TOKEN_FILE', 'mcp.token'],
+  ['ACTUAL_ENCRYPTION_PASSWORD_FILE', 'mcp.encryptionPassword'],
 ]) {
   if (applyFileEnv(configSchema, fileEnvVar, settingPath)) {
     debug(`Loaded ${settingPath} from ${fileEnvVar}`);
