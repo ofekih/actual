@@ -838,6 +838,7 @@ describe('MCP tools', () => {
             sessionToken: 'tok',
             syncId: 'sync-1',
           },
+          publicBaseUrl: 'https://budget.example.com',
         });
       });
     });
@@ -873,13 +874,25 @@ describe('MCP tools', () => {
           serverInfo?: {
             name?: string;
             title?: string;
-            icons?: Array<{ mimeType?: string }>;
+            icons?: Array<{
+              src?: string;
+              mimeType?: string;
+              sizes?: string[];
+              theme?: string;
+            }>;
           };
         };
       };
       expect(json.result?.serverInfo?.name).toBe('NO Finances');
       expect(json.result?.serverInfo?.title).toBe('NO Finances');
-      expect(json.result?.serverInfo?.icons?.[0]?.mimeType).toBe('image/png');
+      const icons = json.result?.serverInfo?.icons ?? [];
+      expect(icons.length).toBeGreaterThanOrEqual(4);
+      expect(icons[0]?.mimeType).toBe('image/png');
+      expect(icons[0]?.src).toBe('https://budget.example.com/mcp/icon.png');
+      expect(icons.every(i => i.src?.startsWith('https://'))).toBe(true);
+      expect(icons.some(i => i.theme === 'light')).toBe(true);
+      expect(icons.some(i => i.theme === 'dark')).toBe(true);
+      expect(icons.some(i => i.mimeType === 'image/svg+xml')).toBe(true);
     } finally {
       await new Promise<void>(resolve => server.close(() => resolve()));
     }

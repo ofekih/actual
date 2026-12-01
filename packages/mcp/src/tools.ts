@@ -62,21 +62,22 @@ const ALLOWED_AQL_TABLES = [
   'tags',
 ] as const;
 
+export const MCP_SERVER_VERSION =
+  typeof __MCP_VERSION__ === 'string' ? __MCP_VERSION__ : '26.11.0';
+
 export function createActualMcpServer(
   runner: BudgetRunner,
   context: McpServerContext,
 ): McpServer {
-  const version =
-    typeof __MCP_VERSION__ === 'string' ? __MCP_VERSION__ : '26.11.0';
   const enableWrite = Boolean(context.enableWrite);
 
   const server = new McpServer(
     {
       name: 'NO Finances',
       title: 'NO Finances',
-      version,
+      version: MCP_SERVER_VERSION,
       description:
-        'Personal finance, Conscious Spending Plan (CSP), net worth, and retirement tools for NO Finances (Actual Budget).',
+        'Personal finance, Conscious Spending Plan (CSP), net worth, and retirement tools for NO Finances.',
       ...(context.publicBaseUrl ? { websiteUrl: context.publicBaseUrl } : {}),
       icons: buildServerIcons(context.publicBaseUrl),
     },

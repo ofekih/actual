@@ -95,6 +95,10 @@ describe('MCP OAuth 2.1 and discovery endpoints', () => {
     const iconRes = await request(app).get('/mcp/icon.svg');
     expect(iconRes.status).toBe(200);
     expect(iconRes.headers['content-type']).toContain('image/svg+xml');
+    expect(iconRes.headers['cross-origin-resource-policy']).toBe(
+      'cross-origin',
+    );
+    expect(iconRes.headers['access-control-allow-origin']).toBe('*');
     const svgText = Buffer.isBuffer(iconRes.body)
       ? iconRes.body.toString('utf-8')
       : String(iconRes.text ?? '');
@@ -104,10 +108,41 @@ describe('MCP OAuth 2.1 and discovery endpoints', () => {
     const pngRes = await request(app).get('/mcp/icon.png');
     expect(pngRes.status).toBe(200);
     expect(pngRes.headers['content-type']).toContain('image/png');
+    expect(pngRes.headers['cross-origin-resource-policy']).toBe('cross-origin');
+    expect(pngRes.headers['access-control-allow-origin']).toBe('*');
     expect(Buffer.isBuffer(pngRes.body)).toBe(true);
     expect(pngRes.body.subarray(0, 4)).toEqual(
       Buffer.from([0x89, 0x50, 0x4e, 0x47]),
     );
+
+    for (const cardPath of [
+      '/.well-known/mcp/server-card.json',
+      '/mcp/server-card',
+    ]) {
+      const cardRes = await request(app)
+        .get(cardPath)
+        .set('Host', 'budget.example.com')
+        .set('X-Forwarded-Proto', 'https');
+      expect(cardRes.status).toBe(200);
+      expect(cardRes.body).toMatchObject({
+        title: 'NO Finances',
+        websiteUrl: 'https://budget.example.com',
+        remotes: [
+          {
+            type: 'streamable-http',
+            url: 'https://budget.example.com/mcp',
+          },
+        ],
+      });
+      const icons = cardRes.body.icons as Array<{
+        src: string;
+        mimeType: string;
+        theme?: string;
+      }>;
+      expect(icons.every(i => i.src.startsWith('https://'))).toBe(true);
+      expect(icons.some(i => i.theme === 'light')).toBe(true);
+      expect(icons.some(i => i.theme === 'dark')).toBe(true);
+    }
   });
 
   it('returns 401 with WWW-Authenticate resource_metadata when unauthenticated', async () => {

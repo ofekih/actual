@@ -49,7 +49,7 @@ export {
 } from './icon';
 export type { McpServerIcon } from './icon';
 export { buildServerInstructions } from './instructions';
-export { createActualMcpServer } from './tools';
+export { createActualMcpServer, MCP_SERVER_VERSION } from './tools';
 export type { AvailableBudget, McpServerContext } from './tools';
 export {
   CSP_MONTH_UI_URI,

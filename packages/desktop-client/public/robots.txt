@@ -1,2 +1,6 @@
 User-agent: *
+Allow: /mcp/icon.png
+Allow: /mcp/icon.svg
+Allow: /mcp/server-card
+Allow: /.well-known/
 Disallow: /

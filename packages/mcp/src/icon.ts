@@ -46,26 +46,39 @@ export type McpServerIcon = {
   src: string;
   mimeType: string;
   sizes: string[];
+  theme?: 'light' | 'dark';
 };
 
 export function buildServerIcons(publicBaseUrl?: string): McpServerIcon[] {
-  const icons: McpServerIcon[] = [];
   if (publicBaseUrl) {
     const cleanBase = publicBaseUrl.replace(/\/+$/, '');
-    icons.push(
+    return [
       {
         src: `${cleanBase}/mcp/icon.png`,
         mimeType: 'image/png',
         sizes: ['128x128'],
       },
       {
+        src: `${cleanBase}/mcp/icon.png`,
+        mimeType: 'image/png',
+        sizes: ['128x128'],
+        theme: 'light',
+      },
+      {
+        src: `${cleanBase}/mcp/icon.png`,
+        mimeType: 'image/png',
+        sizes: ['128x128'],
+        theme: 'dark',
+      },
+      {
         src: `${cleanBase}/mcp/icon.svg`,
         mimeType: 'image/svg+xml',
         sizes: ['any'],
       },
-    );
+    ];
   }
-  icons.push(
+
+  return [
     {
       src: MCP_SERVER_ICON_PNG_DATA_URI,
       mimeType: 'image/png',
@@ -76,6 +89,5 @@ export function buildServerIcons(publicBaseUrl?: string): McpServerIcon[] {
       mimeType: 'image/svg+xml',
       sizes: ['any'],
     },
-  );
-  return icons;
+  ];
 }

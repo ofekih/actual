@@ -3,9 +3,11 @@ import path from 'node:path';
 
 import {
   BudgetEngine,
+  buildServerIcons,
   handleMcpHttpRequest,
   MCP_SERVER_ICON_PNG_BUFFER,
   MCP_SERVER_ICON_SVG,
+  MCP_SERVER_VERSION,
 } from '@actual-app/mcp';
 import type { BudgetAuthConfig } from '@actual-app/mcp';
 import express from 'express';
@@ -191,6 +193,31 @@ wellKnownApp.get('/oauth-authorization-server', (req, res) => {
   });
 });
 
+function sendServerCard(req: Request, res: Response): void {
+  const baseUrl = getPublicBaseUrl(req);
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Cache-Control', 'public, max-age=3600');
+  res.status(200).json({
+    $schema:
+      'https://static.modelcontextprotocol.io/schemas/v1/server-card.schema.json',
+    name: 'io.github.ofekih/no-finances',
+    title: 'NO Finances',
+    description:
+      'Personal finance, Conscious Spending Plan (CSP), net worth, and retirement tools for NO Finances.',
+    version: MCP_SERVER_VERSION,
+    websiteUrl: baseUrl,
+    icons: buildServerIcons(baseUrl),
+    remotes: [
+      {
+        type: 'streamable-http',
+        url: `${baseUrl}/mcp`,
+      },
+    ],
+  });
+}
+
+wellKnownApp.get('/mcp/server-card.json', sendServerCard);
+
 // ---------------------------------------------------------------------------
 // 2. /mcp OAuth 2.1 endpoints + Streamable HTTP MCP transport
 // ---------------------------------------------------------------------------
@@ -299,14 +326,19 @@ mcpApp.post(
 mcpApp.get('/icon.png', (_req, res) => {
   res.setHeader('Content-Type', 'image/png');
   res.setHeader('Cache-Control', 'public, max-age=86400');
+  res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
   res.status(200).send(MCP_SERVER_ICON_PNG_BUFFER);
 });
 
 mcpApp.get('/icon.svg', (_req, res) => {
   res.setHeader('Content-Type', 'image/svg+xml; charset=utf-8');
   res.setHeader('Cache-Control', 'public, max-age=86400');
+  res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
   res.status(200).send(MCP_SERVER_ICON_SVG);
 });
+
+// SEP-1649 / ext-server-card discovery endpoint
+mcpApp.get('/server-card', sendServerCard);
 
 function setConsentCsp(res: Response): void {
   setNoStoreHeaders(res);
