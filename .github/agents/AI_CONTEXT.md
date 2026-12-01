@@ -16,7 +16,7 @@ _Note: While category options should generally be fixed, if the LLM determines n
 ## 2. LLM Requirements & Context Injection
 
 - **Model**: Gemini 3.8 Flash (`gemini-3.8-flash`, set in `packages/loot-core/src/server/ai/index.ts` and `categorize.ts`).
-- **Workflow:** An "AI Categorize All" button at the top of the transaction list queries the LLM for all uncategorized items (missing `category` **or** `csp_category`) and opens `AICategorizeReviewModal` so the user can review/override both taxonomies before applying (`useAICategorizeSession`).
+- **Workflow:** `AICategorizeProvider` (mounted in `FinancesApp.tsx`) automatically pre-categorizes new uncategorized transactions (missing `category` **or** `csp_category`) in the background (up to 30 per batch, with leader/follower payee deduplication and a `localStorage` draft cache keyed by budget + transaction fingerprint). The Titlebar replaces the old separate `✨` button with one unified status pill (`Categorizing X / Y…` → `✨ N ready to review`) linking to the dedicated `/ai-categorize` triage review page (`AICategorizePage`, grouped into Needs Review vs. High Confidence with inline edits, rule toggles, sibling cascades, expandable Reasoning / Ask AI, single-row confirm, and Confirm All via `commitAICategorizationBatch`). Single-transaction right-click still opens `AICategorizeReviewModal` (`useAICategorizeSession`).
 - **One-off vs. Rule Creation:** The LLM can suggest a one-off categorization or propose a rule to handle similar transactions indefinitely. The UI must allow the user to override these suggestions.
 - **Grounding**: Uses Google Search Grounding to identify obscure merchants.
 - **Context Injection** (`packages/loot-core/src/server/ai/context.ts`):
@@ -24,7 +24,7 @@ _Note: While category options should generally be fixed, if the LLM determines n
   - The last 5-10 categorized transactions for the _same payee_.
   - The last 5-10 categorized transactions for the _same account_ (e.g. Credit Card) to understand context-specific spending patterns.
   - The schema for Actual's internal Rule Engine (Conditions & Actions).
-- **Settings** (Settings → AI): Gemini API key (stored in the budget file), Test Connection / Test Categorization, Custom AI Instructions appended to the system prompt, and "Seed Default Categories" (`server/ai/seed.ts` — **destructive**: wipes CSP categories and clears every transaction's `csp_category` before re-seeding both taxonomies).
+- **Settings** (Settings → AI): Gemini API key (stored in the budget file), Test Connection / Test Categorization, Custom AI Instructions appended to the system prompt, Background Categorization toggle (`aiBackgroundCategorize` synced pref, default on when a Gemini API key is set), and "Seed Default Categories" (`server/ai/seed.ts` — **destructive**: wipes CSP categories and clears every transaction's `csp_category` before re-seeding both taxonomies).
 
 ## 3. CSP Implementation (current state)
 

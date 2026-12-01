@@ -5,6 +5,7 @@ import { Route, Routes, useLocation } from 'react-router';
 
 import { Button } from '@actual-app/components/button';
 import { useResponsive } from '@actual-app/components/hooks/useResponsive';
+import { AnimatedLoading } from '@actual-app/components/icons/AnimatedLoading';
 import { SvgArrowLeft } from '@actual-app/components/icons/v1';
 import {
   SvgAlertTriangle,
@@ -31,11 +32,12 @@ import { useNavigate } from '#hooks/useNavigate';
 import { useSheetValue } from '#hooks/useSheetValue';
 import { useSyncedPref } from '#hooks/useSyncedPref';
 import { useSyncStatus } from '#hooks/useSyncStatus';
-import { pushModal } from '#modals/modalsSlice';
 import { useDispatch } from '#redux';
 import * as bindings from '#spreadsheet/bindings';
 
 import { AccountSyncCheck } from './accounts/AccountSyncCheck';
+import { useOptionalAICategorize } from './ai/AICategorizeContext';
+import { BACKGROUND_BATCH_CAP } from './ai/aiCategorizeUtils';
 import { AnimatedRefresh } from './AnimatedRefresh';
 import { MonthCountSelector } from './budget/MonthCountSelector';
 import { Link } from './common/Link';
@@ -47,15 +49,21 @@ import { useSidebar } from './sidebar/SidebarProvider';
 import { ThemeSelector } from './ThemeSelector';
 
 function UncategorizedButton() {
-  const count: number | null = useSheetValue(bindings.uncategorizedCount());
-  const dispatch = useDispatch();
+  const { t } = useTranslation();
+  const sheetCount: number | null = useSheetValue(
+    bindings.uncategorizedCount(),
+  );
+  const ai = useOptionalAICategorize();
 
-  if (count === null || count <= 0) {
+  const count = Math.max(sheetCount ?? 0, ai?.totalCount ?? 0);
+
+  if (count <= 0) {
     return null;
   }
 
-  return (
-    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+  // Without a Gemini API key, preserve the classic link to the raw register
+  if (!ai || !ai.hasApiKey) {
+    return (
       <Link
         variant="button"
         buttonVariant="bare"
@@ -66,20 +74,113 @@ function UncategorizedButton() {
       >
         <Trans count={count}>{{ count }} uncategorized transactions</Trans>
       </Link>
-      <Button
-        variant="bare"
-        style={{ color: theme.formInputTextHighlight, fontSize: 13 }}
-        onPress={() =>
-          dispatch(
-            pushModal({
-              modal: { name: 'ai-categorize-review', options: { bulk: true } },
-            }),
-          )
-        }
+    );
+  }
+
+  const targetTotal = Math.max(
+    ai.batchTargetCount,
+    Math.min(ai.totalCount || count, BACKGROUND_BATCH_CAP),
+  );
+
+  if (ai.isRunning) {
+    return (
+      <Tooltip
+        content={t(
+          'Preparing AI suggestions in the background — click to review now',
+        )}
       >
-        ✨
-      </Button>
-    </View>
+        <Link
+          variant="button"
+          buttonVariant="bare"
+          to="/ai-categorize"
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: 6,
+            padding: '3px 8px',
+            borderRadius: 4,
+            backgroundColor: theme.warningBackground,
+            color: theme.warningText,
+            fontSize: 12,
+            fontWeight: 500,
+            ...styles.tnum,
+          }}
+        >
+          <AnimatedLoading
+            style={{ width: 12, height: 12 }}
+            color={theme.warningText}
+          />
+          <Trans values={{ ready: ai.readyCount, total: targetTotal }}>
+            Categorizing {{ ready: ai.readyCount }} / {{ total: targetTotal }}…
+          </Trans>
+        </Link>
+      </Tooltip>
+    );
+  }
+
+  if (!ai.isBackgroundEnabled && ai.readyCount === 0) {
+    return (
+      <Link
+        variant="button"
+        buttonVariant="bare"
+        to="/ai-categorize"
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          gap: 5,
+          padding: '3px 8px',
+          borderRadius: 4,
+          backgroundColor: theme.pillBackgroundSelected,
+          color: theme.pillTextSelected,
+          fontSize: 12,
+          fontWeight: 500,
+          ...styles.tnum,
+        }}
+      >
+        <Trans count={count}>✨ Categorize {{ count }} transactions</Trans>
+      </Link>
+    );
+  }
+
+  const readyToShow = ai.readyCount > 0 ? ai.readyCount : count;
+  return (
+    <Tooltip
+      content={t('AI suggestions are cached and ready — click to review')}
+    >
+      <Link
+        variant="button"
+        buttonVariant="bare"
+        to="/ai-categorize"
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          gap: 5,
+          padding: '3px 8px',
+          borderRadius: 4,
+          backgroundColor: theme.pillBackgroundSelected,
+          color: theme.pillTextSelected,
+          fontSize: 12,
+          fontWeight: 500,
+          ...styles.tnum,
+        }}
+      >
+        {ai.needsReviewCount > 0 ? (
+          <Trans
+            values={{
+              ready: readyToShow,
+              review: ai.needsReviewCount,
+            }}
+          >
+            ✨ {{ ready: readyToShow }} ready to review (
+            {{ review: ai.needsReviewCount }} to check)
+          </Trans>
+        ) : (
+          <Trans count={readyToShow}>
+            ✨ {{ count: readyToShow }} ready to review
+          </Trans>
+        )}
+      </Link>
+    </Tooltip>
   );
 }
 
