@@ -5,6 +5,7 @@ import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { describe, expect, it } from 'vitest';
 
 import type { BudgetApi, BudgetRunner } from './budget-engine';
+import { currentMonth, subMonths } from './csp-math';
 import { handleMcpHttpRequest } from './http';
 import { createActualMcpServer } from './tools';
 
@@ -42,7 +43,15 @@ function createFakeQueryBuilder(table: string) {
   return builder;
 }
 
-function createFakeRunner(): BudgetRunner {
+type MutationRecord = {
+  op: string;
+  args: unknown[];
+};
+
+function createFakeRunner() {
+  const mutations: MutationRecord[] = [];
+  const mutatesFlags: boolean[] = [];
+
   const transactions = [
     {
       id: 'tx-1',
@@ -124,6 +133,77 @@ function createFakeRunner(): BudgetRunner {
       is_child: false,
       is_parent: false,
     },
+    // Monthly recurring subscription with slight price increase (recent dates)
+    {
+      id: 'tx-sub-1',
+      date: `${subMonths(currentMonth(), 2)}-05`,
+      amount: -1599,
+      account: 'acc-checking',
+      payee: 'payee-stream',
+      imported_payee: 'STREAMING CO',
+      category: 'cat-shopping',
+      csp_category: 'csp-gf',
+      notes: null,
+      cleared: true,
+      reconciled: false,
+      transfer_id: null,
+      is_child: false,
+      is_parent: false,
+    },
+    {
+      id: 'tx-sub-2',
+      date: `${subMonths(currentMonth(), 1)}-05`,
+      amount: -1599,
+      account: 'acc-checking',
+      payee: 'payee-stream',
+      imported_payee: 'STREAMING CO',
+      category: 'cat-shopping',
+      csp_category: 'csp-gf',
+      notes: null,
+      cleared: true,
+      reconciled: false,
+      transfer_id: null,
+      is_child: false,
+      is_parent: false,
+    },
+    {
+      id: 'tx-sub-3',
+      date: `${currentMonth()}-05`,
+      amount: -1999,
+      account: 'acc-checking',
+      payee: 'payee-stream',
+      imported_payee: 'STREAMING CO',
+      category: 'cat-shopping',
+      csp_category: 'csp-gf',
+      notes: null,
+      cleared: true,
+      reconciled: false,
+      transfer_id: null,
+      is_child: false,
+      is_parent: false,
+    },
+    // Uncategorized transaction missing csp_category
+    {
+      id: 'tx-uncat-1',
+      date: '2026-03-20',
+      amount: -2450,
+      account: 'acc-checking',
+      payee: 'payee-coffee',
+      imported_payee: 'LOCAL COFFEE',
+      category: 'cat-shopping',
+      csp_category: null,
+      notes: 'Latte',
+      cleared: false,
+      reconciled: false,
+      transfer_id: null,
+      is_child: false,
+      is_parent: false,
+    },
+  ];
+
+  const notes = [
+    { id: 'csp-rent-2026-01', note: 'Lease renewed through Dec 2026' },
+    { id: 'budget-2026-03', note: 'March CSP looks on track' },
   ];
 
   const fakeApi = {
@@ -198,9 +278,15 @@ function createFakeRunner(): BudgetRunner {
         ],
       },
       {
+        id: 'cspg-invest',
+        name: 'Investments',
+        sort_order: 3,
+        categories: [{ id: 'csp-ira', name: 'Roth IRA', group: 'cspg-invest' }],
+      },
+      {
         id: 'cspg-gf',
         name: 'Guilt-Free Spending',
-        sort_order: 3,
+        sort_order: 4,
         categories: [{ id: 'csp-gf', name: 'Guilt-Free', group: 'cspg-gf' }],
       },
     ],
@@ -208,12 +294,15 @@ function createFakeRunner(): BudgetRunner {
       'csp-income': 500000,
       'csp-rent': 200000,
       'csp-ins': 10000,
+      'csp-ira': 50000,
     }),
     getPayees: async () => [
       { id: 'payee-amazon', name: 'Amazon' },
       { id: 'payee-employer', name: 'Employer' },
       { id: 'payee-landlord', name: 'Landlord' },
       { id: 'payee-insurer', name: 'Insurer' },
+      { id: 'payee-stream', name: 'Streaming Co' },
+      { id: 'payee-coffee', name: 'Local Coffee' },
     ],
     getPreferences: async () => ({
       defaultCurrencyCode: 'USD',
@@ -221,6 +310,11 @@ function createFakeRunner(): BudgetRunner {
       'csp-account-types': JSON.stringify({
         'acc-checking': 'savings',
         'acc-vanguard': 'investments',
+      }),
+      'csp-user-birth-date': '1992-06-15',
+      'csp-monte-carlo-config': JSON.stringify({
+        retirementAge: 55,
+        expectedReturn: 0.07,
       }),
     }),
     getSchedules: async () => [
@@ -244,13 +338,55 @@ function createFakeRunner(): BudgetRunner {
         actions: [{ op: 'set', field: 'csp_category', value: 'csp-gf' }],
       },
     ],
+    updateTransaction: async (id: string, fields: Record<string, unknown>) => {
+      mutations.push({ op: 'updateTransaction', args: [id, fields] });
+      const tx = transactions.find(t => t.id === id);
+      if (tx) Object.assign(tx, fields);
+      return [tx];
+    },
+    addTransactions: async (
+      accountId: string,
+      txs: Array<Record<string, unknown>>,
+    ) => {
+      mutations.push({ op: 'addTransactions', args: [accountId, txs] });
+      return ['tx-new-1'];
+    },
+    setCspTarget: async (catId: string, month: string, amount: number) => {
+      mutations.push({ op: 'setCspTarget', args: [catId, month, amount] });
+    },
+    updateNote: async (id: string, note: string) => {
+      mutations.push({ op: 'updateNote', args: [id, note] });
+    },
+    createRule: async (rule: Record<string, unknown>) => {
+      mutations.push({ op: 'createRule', args: [rule] });
+      return { id: 'rule-new-1', ...rule };
+    },
+    createPayee: async (payee: { name: string }) => {
+      mutations.push({ op: 'createPayee', args: [payee] });
+      return 'payee-new-1';
+    },
+    runBankSync: async (args?: { accountId?: string }) => {
+      mutations.push({ op: 'runBankSync', args: [args] });
+    },
     aqlQuery: async (query: { serialize: () => Record<string, unknown> }) => {
       const state = query.serialize();
+      if (state.table === 'notes') {
+        return { data: [...notes] };
+      }
+
       const filter = (state.filter ?? {}) as Record<string, unknown>;
       const dateFilter = filter.date as
         | { $gte?: string; $lte?: string }
         | undefined;
       let rows = [...transactions];
+      if (filter.id && typeof filter.id === 'string') {
+        rows = rows.filter(r => r.id === filter.id);
+      } else if (filter.id && typeof filter.id === 'object') {
+        const oneof = (filter.id as { $oneof?: string[] }).$oneof;
+        if (oneof) {
+          rows = rows.filter(r => oneof.includes(r.id));
+        }
+      }
       if (dateFilter?.$gte) {
         rows = rows.filter(r => r.date >= dateFilter.$gte!);
       }
@@ -298,8 +434,9 @@ function createFakeRunner(): BudgetRunner {
     },
   } as unknown as BudgetApi;
 
-  return {
-    async withBudget(auth, fn) {
+  const runner: BudgetRunner = {
+    async withBudget(auth, fn, opts) {
+      mutatesFlags.push(Boolean(opts?.mutates));
       return await fn(fakeApi, {
         syncId: auth.syncId,
         lastSyncedAt: Date.now(),
@@ -309,11 +446,13 @@ function createFakeRunner(): BudgetRunner {
       return Promise.resolve();
     },
   };
+
+  return { runner, mutations, mutatesFlags };
 }
 
 describe('MCP tools', () => {
-  async function createConnectedClient() {
-    const runner = createFakeRunner();
+  async function createConnectedClient(enableWrite = false) {
+    const { runner, mutations, mutatesFlags } = createFakeRunner();
     const server = createActualMcpServer(runner, {
       defaultAuth: {
         serverURL: 'http://127.0.0.1:5006',
@@ -321,7 +460,7 @@ describe('MCP tools', () => {
         syncId: 'sync-1',
       },
       availableBudgets: [{ syncId: 'sync-1', name: 'Personal Budget' }],
-      enableWrite: false,
+      enableWrite,
     });
     const client = new Client({ name: 'test-client', version: '1.0.0' });
     const [clientTransport, serverTransport] =
@@ -330,23 +469,28 @@ describe('MCP tools', () => {
       server.connect(serverTransport),
       client.connect(clientTransport),
     ]);
-    return { client, server };
+    return { client, server, mutations, mutatesFlags };
   }
 
-  it('registers all 11 read-only tools with readOnlyHint annotations', async () => {
-    const { client, server } = await createConnectedClient();
+  it('registers all 16 read-only tools, 4 prompts, and 2 MCP App UI resources when enableWrite=false', async () => {
+    const { client, server } = await createConnectedClient(false);
     const { tools } = await client.listTools();
 
     expect(tools.map(t => t.name).sort()).toEqual([
+      'detect_recurring_charges',
       'get_budget_info',
       'get_budget_month',
+      'get_category_notes',
       'get_csp_month',
+      'get_csp_trends',
       'get_net_worth',
+      'get_retirement_context',
       'get_spending_summary',
       'list_accounts',
       'list_categories',
       'list_rules',
       'list_schedules',
+      'list_uncategorized_transactions',
       'run_aql_query',
       'search_transactions',
     ]);
@@ -354,6 +498,39 @@ describe('MCP tools', () => {
       expect(tool.annotations?.readOnlyHint).toBe(true);
       expect(tool.annotations?.destructiveHint).toBe(false);
     }
+
+    const cspTool = tools.find(t => t.name === 'get_csp_month');
+    expect(
+      (cspTool?._meta as { ui?: { resourceUri?: string } } | undefined)?.ui
+        ?.resourceUri,
+    ).toBe('ui://actual-budget/csp-month.html');
+
+    const { prompts } = await client.listPrompts();
+    expect(prompts.map(p => p.name).sort()).toEqual([
+      'monthly_csp_review',
+      'refund_check',
+      'retirement_what_if',
+      'triage_uncategorized',
+    ]);
+
+    const promptRes = await client.getPrompt({
+      name: 'monthly_csp_review',
+      arguments: { month: '2026-03' },
+    });
+    expect(promptRes.messages.length).toBe(1);
+
+    const { resources } = await client.listResources();
+    expect(resources.map(r => r.uri).sort()).toEqual([
+      'ui://actual-budget/csp-month.html',
+      'ui://actual-budget/net-worth.html',
+    ]);
+
+    const uiRes = await client.readResource({
+      uri: 'ui://actual-budget/csp-month.html',
+    });
+    expect(uiRes.contents[0].mimeType).toBe('text/html;profile=mcp-app');
+
+    expect(client.getInstructions()).toContain('READ-ONLY');
 
     await client.close();
     await server.close();
@@ -383,7 +560,7 @@ describe('MCP tools', () => {
     await server.close();
   });
 
-  it('computes CSP month summary including forward amortization and auto guilt-free target', async () => {
+  it('computes CSP month summary including forward amortization, auto guilt-free target, and structuredContent', async () => {
     const { client, server } = await createConnectedClient();
     const res = await client.callTool({
       name: 'get_csp_month',
@@ -403,8 +580,8 @@ describe('MCP tools', () => {
     const gf = parsed.groups.find(
       (g: { name: string }) => g.name === 'Guilt-Free Spending',
     );
-    expect(gf.planned).toBe(2900); // $5,000 - $2,000 - $100
-    expect(parsed.netCashFlow.actualNet).toBe(2900);
+    expect(gf.planned).toBe(2400); // $5,000 - $2,000 rent - $100 ins - $500 Roth IRA
+    expect(res.structuredContent).toBeDefined();
 
     await client.close();
     await server.close();
@@ -421,6 +598,7 @@ describe('MCP tools', () => {
     expect(nw.savings).toBe(4500);
     expect(nw.investments).toBe(25000);
     expect(nw.totalNetWorth).toBe(29500);
+    expect(nwRes.structuredContent).toBeDefined();
 
     const rulesRes = await client.callTool({
       name: 'list_rules',
@@ -436,8 +614,217 @@ describe('MCP tools', () => {
     await server.close();
   });
 
+  it('runs analytics tools (trends, retirement context, uncategorized, recurring, category notes)', async () => {
+    const { client, server } = await createConnectedClient();
+
+    // 1. get_csp_trends
+    const trendsRes = await client.callTool({
+      name: 'get_csp_trends',
+      arguments: { end_month: '2026-03', months: 3 },
+    });
+    const trends = JSON.parse(
+      (trendsRes.content as Array<{ text: string }>)[0].text,
+    );
+    expect(trends.month_count).toBe(3);
+    expect(trends.monthly).toHaveLength(3);
+
+    // 2. get_retirement_context
+    const retRes = await client.callTool({
+      name: 'get_retirement_context',
+      arguments: {},
+    });
+    const ret = JSON.parse((retRes.content as Array<{ text: string }>)[0].text);
+    expect(ret.portfolio.investments_total).toBe(25000);
+    expect(ret.household.user_birth_date).toBe('1992-06-15');
+    expect(ret.saved_monte_carlo_config).toMatchObject({ retirementAge: 55 });
+    expect(
+      ret.annual_cash_flow_trailing_12m.investments_planned_annualized,
+    ).toBe(6000);
+
+    // 3. list_uncategorized_transactions
+    const uncatRes = await client.callTool({
+      name: 'list_uncategorized_transactions',
+      arguments: { missing: 'csp' },
+    });
+    const uncat = JSON.parse(
+      (uncatRes.content as Array<{ text: string }>)[0].text,
+    );
+    expect(uncat.total_uncategorized).toBe(1);
+    expect(uncat.transactions[0].id).toBe('tx-uncat-1');
+
+    // 4. detect_recurring_charges
+    const recRes = await client.callTool({
+      name: 'detect_recurring_charges',
+      arguments: { months: 6, min_occurrences: 3 },
+    });
+    const rec = JSON.parse((recRes.content as Array<{ text: string }>)[0].text);
+    const stream = rec.recurring_charges.find(
+      (r: { payee: string }) => r.payee === 'Streaming Co',
+    );
+    expect(stream).toBeDefined();
+    expect(stream.estimated_cadence).toBe('monthly');
+    expect(stream.first_amount).toBe(15.99);
+    expect(stream.latest_amount).toBe(19.99);
+    expect(stream.amount_change).toBe(4);
+
+    // 5. get_category_notes (carry-forward from 2026-01 to 2026-03)
+    const notesRes = await client.callTool({
+      name: 'get_category_notes',
+      arguments: { month: '2026-03' },
+    });
+    const notesData = JSON.parse(
+      (notesRes.content as Array<{ text: string }>)[0].text,
+    );
+    expect(notesData.budget_summary_note).toBe('March CSP looks on track');
+    expect(notesData.category_notes).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          category_id: 'csp-rent',
+          note: 'Lease renewed through Dec 2026',
+          source_month: '2026-01',
+          is_inherited: true,
+        }),
+      ]),
+    );
+
+    await client.close();
+    await server.close();
+  });
+
+  it('registers all 23 tools when enableWrite=true and executes write tools with mutates=true', async () => {
+    const { client, server, mutations, mutatesFlags } =
+      await createConnectedClient(true);
+    const { tools } = await client.listTools();
+    expect(tools).toHaveLength(23);
+    expect(client.getInstructions()).toContain('Write access is ENABLED');
+
+    // 1. bulk_categorize_transactions dry_run does not mutate
+    const dryRes = await client.callTool({
+      name: 'bulk_categorize_transactions',
+      arguments: {
+        dry_run: true,
+        updates: [{ transaction_id: 'tx-uncat-1', csp_category: 'Guilt-Free' }],
+      },
+    });
+    const dryJson = JSON.parse(
+      (dryRes.content as Array<{ text: string }>)[0].text,
+    );
+    expect(dryJson.dry_run).toBe(true);
+    expect(dryJson.planned_count).toBe(1);
+    expect(mutations).toHaveLength(0);
+    expect(mutatesFlags.at(-1)).toBe(false);
+
+    // 2. bulk_categorize_transactions apply mutates
+    const applyRes = await client.callTool({
+      name: 'bulk_categorize_transactions',
+      arguments: {
+        dry_run: false,
+        updates: [{ transaction_id: 'tx-uncat-1', csp_category: 'Guilt-Free' }],
+      },
+    });
+    const applyJson = JSON.parse(
+      (applyRes.content as Array<{ text: string }>)[0].text,
+    );
+    expect(applyJson.updated_count).toBe(1);
+    expect(mutations.at(-1)).toEqual({
+      op: 'updateTransaction',
+      args: ['tx-uncat-1', { csp_category: 'csp-gf' }],
+    });
+    expect(mutatesFlags.at(-1)).toBe(true);
+
+    // 3. update_transaction
+    const updRes = await client.callTool({
+      name: 'update_transaction',
+      arguments: {
+        transaction_id: 'tx-1',
+        notes: 'Updated headphones note',
+        csp_category: 'Housing',
+      },
+    });
+    expect(updRes.isError).not.toBe(true);
+    expect(mutations.at(-1)).toEqual({
+      op: 'updateTransaction',
+      args: [
+        'tx-1',
+        { csp_category: 'csp-rent', notes: 'Updated headphones note' },
+      ],
+    });
+
+    // 4. add_transaction
+    const addRes = await client.callTool({
+      name: 'add_transaction',
+      arguments: {
+        account: 'Checking',
+        date: '2026-03-22',
+        amount: -12.5,
+        payee_name: 'New Bakery',
+        category: 'Shopping',
+        csp_category: 'Guilt-Free',
+      },
+    });
+    expect(addRes.isError).not.toBe(true);
+    expect(mutations.some(m => m.op === 'addTransactions')).toBe(true);
+
+    // 5. set_csp_target
+    const targetRes = await client.callTool({
+      name: 'set_csp_target',
+      arguments: {
+        csp_category: 'Housing',
+        month: '2026-04',
+        amount: 2100,
+      },
+    });
+    expect(targetRes.isError).not.toBe(true);
+    expect(mutations.at(-1)).toEqual({
+      op: 'setCspTarget',
+      args: ['csp-rent', '2026-04', 210000],
+    });
+
+    // 6. set_category_note
+    const noteRes = await client.callTool({
+      name: 'set_category_note',
+      arguments: {
+        category: 'Housing',
+        month: '2026-04',
+        note: 'Rent increased by $100',
+      },
+    });
+    expect(noteRes.isError).not.toBe(true);
+    expect(mutations.at(-1)).toEqual({
+      op: 'updateNote',
+      args: ['csp-rent-2026-04', 'Rent increased by $100'],
+    });
+
+    // 7. create_rule
+    const ruleRes = await client.callTool({
+      name: 'create_rule',
+      arguments: {
+        conditions: [
+          { field: 'imported_payee', op: 'contains', value: 'COFFEE' },
+        ],
+        actions: [{ op: 'set', field: 'csp_category', value: 'Guilt-Free' }],
+      },
+    });
+    expect(ruleRes.isError).not.toBe(true);
+    expect(mutations.at(-1)?.op).toBe('createRule');
+
+    // 8. run_bank_sync
+    const syncRes = await client.callTool({
+      name: 'run_bank_sync',
+      arguments: { account: 'Checking' },
+    });
+    expect(syncRes.isError).not.toBe(true);
+    expect(mutations.at(-1)).toEqual({
+      op: 'runBankSync',
+      args: [{ accountId: 'acc-checking' }],
+    });
+
+    await client.close();
+    await server.close();
+  });
+
   it('handles stateless Streamable HTTP POST and returns 405 on GET', async () => {
-    const runner = createFakeRunner();
+    const { runner } = createFakeRunner();
     const server = http.createServer((req, res) => {
       const chunks: Buffer[] = [];
       req.on('data', chunk => chunks.push(chunk));

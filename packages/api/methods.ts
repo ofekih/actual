@@ -593,3 +593,11 @@ export async function getCspCategoryGroups(): Promise<
 export function getCspTargets(month: string): Promise<Record<string, number>> {
   return send('csp/get-targets', { month });
 }
+
+export function setCspTarget(
+  categoryId: string,
+  month: string,
+  amount: number | null,
+): Promise<void> {
+  return send('csp/set-target', { category: categoryId, month, amount });
+}

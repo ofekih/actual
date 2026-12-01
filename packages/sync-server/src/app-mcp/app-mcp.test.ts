@@ -5,7 +5,11 @@ import request from 'supertest';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { getAccountDb } from '#account-db';
-import { bootstrapPassword, changePassword } from '#accounts/password';
+import {
+  bootstrapPassword,
+  changePassword,
+  loginWithPassword,
+} from '#accounts/password';
 
 import { handlers as mcpHandlers, wellKnownHandlers } from './app-mcp';
 import { ensureMcpOAuthTables } from './oauth-store';
@@ -68,7 +72,7 @@ describe('MCP OAuth 2.1 and discovery endpoints', () => {
       resource: 'https://budget.example.com/mcp',
       authorization_servers: ['https://budget.example.com'],
       bearer_methods_supported: ['header'],
-      scopes_supported: ['mcp:read'],
+      scopes_supported: ['mcp:read', 'mcp:write'],
     });
 
     const asm = await request(app)
@@ -83,6 +87,7 @@ describe('MCP OAuth 2.1 and discovery endpoints', () => {
       registration_endpoint: 'https://budget.example.com/mcp/oauth/register',
       revocation_endpoint: 'https://budget.example.com/mcp/oauth/revoke',
       code_challenge_methods_supported: ['S256'],
+      scopes_supported: ['mcp:read', 'mcp:write'],
       client_id_metadata_document_supported: true,
     });
   });
@@ -124,7 +129,7 @@ describe('MCP OAuth 2.1 and discovery endpoints', () => {
       });
     expect(badReg.status).toBe(400);
 
-    // 2. GET /mcp/oauth/authorize renders consent page
+    // 2. GET /mcp/oauth/authorize renders consent page with read/write options
     const { verifier, challenge } = createPkcePair();
     const state = 'xyz-state-123';
     const authPage = await request(app).get('/mcp/oauth/authorize').query({
@@ -138,6 +143,7 @@ describe('MCP OAuth 2.1 and discovery endpoints', () => {
     });
     expect(authPage.status).toBe(200);
     expect(authPage.text).toContain('Authorize Claude');
+    expect(authPage.text).toContain('name="access_level"');
     expect(authPage.text).not.toContain('My Test Budget'); // never leak budget names pre-auth
     const nonce = extractNonce(authPage.text);
 
@@ -154,6 +160,7 @@ describe('MCP OAuth 2.1 and discovery endpoints', () => {
         resource: '',
         nonce,
         decision: 'approve',
+        access_level: 'read',
         password: 'wrong-password',
       });
     expect(wrongPw.status).toBe(401);
@@ -173,6 +180,7 @@ describe('MCP OAuth 2.1 and discovery endpoints', () => {
         resource: '',
         nonce: retryNonce,
         decision: 'approve',
+        access_level: 'read',
         password: testPassword,
       });
     expect(approved.status).toBe(302);
@@ -217,6 +225,7 @@ describe('MCP OAuth 2.1 and discovery endpoints', () => {
         resource: '',
         nonce: extractNonce(authPage2.text),
         decision: 'approve',
+        access_level: 'read',
         password: testPassword,
       });
     const code2 = new URL(approved2.headers.location).searchParams.get('code');
@@ -234,10 +243,11 @@ describe('MCP OAuth 2.1 and discovery endpoints', () => {
       });
     expect(tokenRes.status).toBe(200);
     expect(tokenRes.body.token_type).toBe('Bearer');
+    expect(tokenRes.body.scope).toBe('mcp:read');
     expect(tokenRes.body.access_token).toMatch(/^amcp_at_/);
     expect(tokenRes.body.refresh_token).toMatch(/^amcp_rt_/);
 
-    // 7. Authenticated MCP initialize succeeds over Streamable HTTP!
+    // 7. Authenticated MCP initialize + tools/list exposes 16 read-only tools
     const mcpInit = await request(app)
       .post('/mcp')
       .set('Authorization', `Bearer ${tokenRes.body.access_token}`)
@@ -254,6 +264,14 @@ describe('MCP OAuth 2.1 and discovery endpoints', () => {
       });
     expect(mcpInit.status).toBe(200);
     expect(mcpInit.body.result.serverInfo.name).toBe('actual-budget');
+
+    const readToolsList = await request(app)
+      .post('/mcp')
+      .set('Authorization', `Bearer ${tokenRes.body.access_token}`)
+      .set('Accept', 'application/json, text/event-stream')
+      .send({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} });
+    expect(readToolsList.status).toBe(200);
+    expect(readToolsList.body.result.tools).toHaveLength(16);
 
     // 8. Refresh token rotates token pair and invalidates old refresh token
     const refreshed = await request(app)
@@ -285,7 +303,7 @@ describe('MCP OAuth 2.1 and discovery endpoints', () => {
       .set('Accept', 'application/json, text/event-stream')
       .send({
         jsonrpc: '2.0',
-        id: 2,
+        id: 3,
         method: 'initialize',
         params: {
           protocolVersion: '2025-03-26',
@@ -294,5 +312,105 @@ describe('MCP OAuth 2.1 and discovery endpoints', () => {
         },
       });
     expect(afterPwChange.status).toBe(401);
+  });
+
+  it('grants mcp:write when access_level=write and supports listing & revoking clients via /mcp/clients', async () => {
+    const redirectUri = 'http://127.0.0.1:4321/callback';
+    const reg = await request(app)
+      .post('/mcp/oauth/register')
+      .send({
+        client_name: 'Google Antigravity',
+        redirect_uris: [redirectUri],
+        token_endpoint_auth_method: 'none',
+      });
+    expect(reg.status).toBe(201);
+    const clientId = reg.body.client_id as string;
+
+    const { verifier, challenge } = createPkcePair();
+    const authPage = await request(app).get('/mcp/oauth/authorize').query({
+      response_type: 'code',
+      client_id: clientId,
+      redirect_uri: redirectUri,
+      code_challenge: challenge,
+      code_challenge_method: 'S256',
+      state: 'write-state',
+    });
+    const approved = await request(app)
+      .post('/mcp/oauth/authorize')
+      .type('form')
+      .send({
+        client_id: clientId,
+        redirect_uri: redirectUri,
+        code_challenge: challenge,
+        state: 'write-state',
+        scope: 'mcp:read',
+        resource: '',
+        nonce: extractNonce(authPage.text),
+        decision: 'approve',
+        access_level: 'write',
+        password: testPassword,
+      });
+    expect(approved.status).toBe(302);
+    const code = new URL(approved.headers.location).searchParams.get('code');
+
+    const tokenRes = await request(app)
+      .post('/mcp/oauth/token')
+      .type('form')
+      .send({
+        grant_type: 'authorization_code',
+        client_id: clientId,
+        redirect_uri: redirectUri,
+        code,
+        code_verifier: verifier,
+      });
+    expect(tokenRes.status).toBe(200);
+    expect(tokenRes.body.scope).toBe('mcp:read mcp:write');
+
+    // Write-scoped token exposes all 23 tools
+    const toolsRes = await request(app)
+      .post('/mcp')
+      .set('Authorization', `Bearer ${tokenRes.body.access_token}`)
+      .set('Accept', 'application/json, text/event-stream')
+      .send({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} });
+    expect(toolsRes.status).toBe(200);
+    expect(toolsRes.body.result.tools).toHaveLength(23);
+
+    // Session-authenticated GET /mcp/clients lists the connected client
+    const login = await loginWithPassword(testPassword);
+    const sessionToken =
+      login && !('error' in login) ? (login.token as string) : '';
+    expect(sessionToken).toBeTruthy();
+
+    const listRes = await request(app)
+      .get('/mcp/clients')
+      .set('X-ACTUAL-TOKEN', sessionToken);
+    expect(listRes.status).toBe(200);
+    expect(listRes.body.status).toBe('ok');
+    expect(listRes.body.data).toHaveLength(1);
+    expect(listRes.body.data[0]).toMatchObject({
+      clientId,
+      clientName: 'Google Antigravity',
+      scope: 'mcp:read mcp:write',
+    });
+    const connectionId = listRes.body.data[0].id as string;
+
+    // DELETE /mcp/clients/:id revokes that client immediately
+    const delRes = await request(app)
+      .delete(`/mcp/clients/${encodeURIComponent(connectionId)}`)
+      .set('X-ACTUAL-TOKEN', sessionToken);
+    expect(delRes.status).toBe(200);
+
+    const listAfter = await request(app)
+      .get('/mcp/clients')
+      .set('X-ACTUAL-TOKEN', sessionToken);
+    expect(listAfter.body.data).toHaveLength(0);
+
+    // Access token is now rejected with 401
+    const afterRevoke = await request(app)
+      .post('/mcp')
+      .set('Authorization', `Bearer ${tokenRes.body.access_token}`)
+      .set('Accept', 'application/json, text/event-stream')
+      .send({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} });
+    expect(afterRevoke.status).toBe(401);
   });
 });

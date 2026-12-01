@@ -10,6 +10,7 @@ import rateLimit from 'express-rate-limit';
 import { getSession } from '#account-db';
 import { loginWithPassword } from '#accounts/password';
 import { config } from '#load-config';
+import { validateSessionMiddleware } from '#util/middlewares';
 
 import { renderConsentPage } from './consent-page';
 import {
@@ -19,10 +20,12 @@ import {
   issueAuthorizationCode,
   issueTokenPair,
   listUserBudgets,
+  listUserMcpConnections,
   registerDynamicClient,
   resolveOAuthClient,
   resolveStaticTokenSession,
   revokeToken,
+  revokeUserMcpConnection,
   rotateRefreshToken,
   sha256Hex,
   timingSafeStringEqual,
@@ -31,6 +34,8 @@ import {
 } from './oauth-store';
 
 const DEFAULT_SCOPE = 'mcp:read';
+const WRITE_SCOPE = 'mcp:write';
+const SUPPORTED_SCOPES = [DEFAULT_SCOPE, WRITE_SCOPE];
 
 const budgetEngine = new BudgetEngine(
   config.get('mcp.dataDir') || path.join(os.tmpdir(), 'actual-mcp-cache'),
@@ -132,6 +137,10 @@ function setNoStoreHeaders(res: Response): void {
   res.setHeader('Pragma', 'no-cache');
 }
 
+function scopeIncludesWrite(scope: string): boolean {
+  return scope.split(/\s+/).includes(WRITE_SCOPE);
+}
+
 // ---------------------------------------------------------------------------
 // 1. /.well-known OAuth discovery metadata (RFC 9728 + RFC 8414)
 // ---------------------------------------------------------------------------
@@ -144,7 +153,7 @@ function sendProtectedResourceMetadata(req: Request, res: Response): void {
     resource: `${baseUrl}/mcp`,
     authorization_servers: [baseUrl],
     bearer_methods_supported: ['header'],
-    scopes_supported: [DEFAULT_SCOPE],
+    scopes_supported: SUPPORTED_SCOPES,
   });
 }
 
@@ -171,7 +180,7 @@ wellKnownApp.get('/oauth-authorization-server', (req, res) => {
       'client_secret_basic',
     ],
     code_challenge_methods_supported: ['S256'],
-    scopes_supported: [DEFAULT_SCOPE],
+    scopes_supported: SUPPORTED_SCOPES,
     client_id_metadata_document_supported: true,
   });
 });
@@ -185,7 +194,7 @@ mcpApp.use((req, res, next) => {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader(
     'Access-Control-Allow-Headers',
-    'Authorization, Content-Type, Accept, Mcp-Session-Id, Mcp-Protocol-Version',
+    'Authorization, Content-Type, Accept, Mcp-Session-Id, Mcp-Protocol-Version, X-ACTUAL-TOKEN',
   );
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
   res.setHeader(
@@ -350,6 +359,7 @@ mcpApp.get('/oauth/authorize', async (req, res) => {
         scope,
         resource,
         nonce,
+        defaultAccessLevel: scopeIncludesWrite(scope) ? 'write' : 'read',
       }),
     );
 });
@@ -371,6 +381,8 @@ mcpApp.post(
     const nonce = getBodyString(body, 'nonce');
     const decision = getBodyString(body, 'decision');
     const password = getBodyString(body, 'password');
+    const accessLevel: 'read' | 'write' =
+      getBodyString(body, 'access_level') === 'write' ? 'write' : 'read';
 
     const client = await resolveOAuthClient(clientId);
     if (!client || !client.redirectUris.includes(redirectUri)) {
@@ -394,6 +406,7 @@ mcpApp.post(
             scope,
             resource,
             nonce: nextNonce,
+            defaultAccessLevel: accessLevel,
             errorMessage: 'Session expired. Please try authorizing again.',
           }),
         );
@@ -428,6 +441,7 @@ mcpApp.post(
             scope,
             resource,
             nonce: nextNonce,
+            defaultAccessLevel: accessLevel,
             errorMessage: 'Incorrect password. Please try again.',
           }),
         );
@@ -443,12 +457,17 @@ mcpApp.post(
     const configuredSyncId = config.get('mcp.syncId') || null;
     const userBudgets = listUserBudgets(session.user_id);
     const defaultSyncId = configuredSyncId ?? userBudgets[0]?.syncId ?? null;
+    const grantedScope =
+      accessLevel === 'write'
+        ? `${DEFAULT_SCOPE} ${WRITE_SCOPE}`
+        : DEFAULT_SCOPE;
 
     const code = issueAuthorizationCode({
       clientId,
+      clientName: client.clientName,
       redirectUri,
       codeChallenge,
-      scope: DEFAULT_SCOPE,
+      scope: grantedScope,
       resource: resource || null,
       userId: session.user_id,
       actualSessionToken: loginResult.token,
@@ -536,6 +555,7 @@ mcpApp.post(
 
       const issued = issueTokenPair({
         clientId: record.clientId,
+        clientName: record.clientName ?? client.clientName,
         scope: record.scope,
         resource: record.resource,
         userId: record.userId,
@@ -598,6 +618,36 @@ mcpApp.post(
   },
 );
 
+// Session-authenticated Connected MCP Clients management (for Settings UI)
+mcpApp.get('/clients', validateSessionMiddleware, (req, res) => {
+  setNoStoreHeaders(res);
+  const userId =
+    typeof res.locals?.user_id === 'string' ? res.locals.user_id : null;
+  if (!userId) {
+    res.status(401).json({ status: 'error', reason: 'unauthorized' });
+    return;
+  }
+  const clients = listUserMcpConnections(userId);
+  res.status(200).json({ status: 'ok', data: clients });
+});
+
+mcpApp.delete('/clients/:id', validateSessionMiddleware, (req, res) => {
+  setNoStoreHeaders(res);
+  const userId =
+    typeof res.locals?.user_id === 'string' ? res.locals.user_id : null;
+  if (!userId) {
+    res.status(401).json({ status: 'error', reason: 'unauthorized' });
+    return;
+  }
+  const id = typeof req.params.id === 'string' ? req.params.id : '';
+  const revoked = revokeUserMcpConnection(userId, id);
+  if (!revoked) {
+    res.status(404).json({ status: 'error', reason: 'not-found' });
+    return;
+  }
+  res.status(200).json({ status: 'ok', data: { revoked: true } });
+});
+
 // Streamable HTTP MCP Endpoint (POST/GET/DELETE /mcp)
 mcpApp.all('/', async (req, res) => {
   const bearer = extractBearerToken(req);
@@ -609,6 +659,7 @@ mcpApp.all('/', async (req, res) => {
   let userId: string | null = null;
   let actualSessionToken: string | null = null;
   let tokenSyncId: string | null = null;
+  let enableWrite = false;
 
   const configuredStaticToken = config.get('mcp.token');
   if (
@@ -626,6 +677,7 @@ mcpApp.all('/', async (req, res) => {
     }
     userId = resolved.userId;
     actualSessionToken = resolved.actualSessionToken;
+    enableWrite = Boolean(config.get('mcp.enableWrite'));
   } else {
     const oauthToken = validateAccessToken(bearer);
     if (!oauthToken) {
@@ -635,6 +687,7 @@ mcpApp.all('/', async (req, res) => {
     userId = oauthToken.userId;
     actualSessionToken = oauthToken.actualSessionToken;
     tokenSyncId = oauthToken.syncId;
+    enableWrite = scopeIncludesWrite(oauthToken.scope);
   }
 
   const availableBudgets = listUserBudgets(userId);
@@ -665,7 +718,7 @@ mcpApp.all('/', async (req, res) => {
   await handleMcpHttpRequest(req, res, budgetEngine, {
     defaultAuth,
     availableBudgets,
-    enableWrite: false,
+    enableWrite,
   });
 });
 

@@ -8,6 +8,7 @@ export type ConsentPageParams = {
   scope: string;
   resource: string;
   nonce: string;
+  defaultAccessLevel?: 'read' | 'write';
   errorMessage?: string;
 };
 
@@ -23,6 +24,7 @@ function escapeHtml(input: string): string {
 export function renderConsentPage(params: ConsentPageParams): string {
   const clientName = escapeHtml(params.clientName);
   const redirectHost = escapeHtml(params.redirectHost);
+  const defaultLevel = params.defaultAccessLevel === 'write' ? 'write' : 'read';
   const errorBlock = params.errorMessage
     ? `<div class="error" role="alert">${escapeHtml(params.errorMessage)}</div>`
     : '';
@@ -47,6 +49,7 @@ export function renderConsentPage(params: ConsentPageParams): string {
       --danger-text: #a32020;
       --badge-bg: #eef2ff;
       --badge-text: #3730a3;
+      --opt-active-bg: #f5f3ff;
     }
     @media (prefers-color-scheme: dark) {
       :root {
@@ -61,6 +64,7 @@ export function renderConsentPage(params: ConsentPageParams): string {
         --danger-text: #fca5a5;
         --badge-bg: #242142;
         --badge-text: #c7d2fe;
+        --opt-active-bg: #1f1b38;
       }
     }
     * { box-sizing: border-box; }
@@ -77,7 +81,7 @@ export function renderConsentPage(params: ConsentPageParams): string {
     }
     .card {
       width: 100%;
-      max-width: 420px;
+      max-width: 460px;
       background: var(--card);
       border: 1px solid var(--border);
       border-radius: 14px;
@@ -105,24 +109,50 @@ export function renderConsentPage(params: ConsentPageParams): string {
       line-height: 1.5;
       color: var(--muted);
     }
-    .scope-box {
+    fieldset {
+      border: none;
+      padding: 0;
+      margin: 0 0 18px;
+    }
+    legend {
+      font-size: 13px;
+      font-weight: 600;
+      margin-bottom: 8px;
+      color: var(--text);
+    }
+    .access-option {
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
       border: 1px solid var(--border);
       border-radius: 10px;
       padding: 12px 14px;
-      margin-bottom: 18px;
-      font-size: 13px;
+      margin-bottom: 10px;
+      cursor: pointer;
+      font-weight: 400;
     }
-    .scope-box strong {
+    .access-option:has(input:checked) {
+      border-color: var(--accent);
+      background: var(--opt-active-bg);
+    }
+    .access-option input[type="radio"] {
+      margin-top: 3px;
+      accent-color: var(--accent);
+      flex-shrink: 0;
+    }
+    .opt-title {
       display: block;
-      margin-bottom: 6px;
+      font-size: 14px;
+      font-weight: 600;
       color: var(--text);
+      margin-bottom: 3px;
     }
-    .scope-box ul {
-      margin: 0;
-      padding-left: 18px;
+    .opt-desc {
+      display: block;
+      font-size: 12px;
+      line-height: 1.45;
       color: var(--muted);
     }
-    .scope-box li { margin-bottom: 4px; }
     .error {
       background: var(--danger-bg);
       color: var(--danger-text);
@@ -131,7 +161,7 @@ export function renderConsentPage(params: ConsentPageParams): string {
       font-size: 13px;
       margin-bottom: 16px;
     }
-    label {
+    label.field-label {
       display: block;
       font-size: 13px;
       font-weight: 600;
@@ -185,21 +215,12 @@ export function renderConsentPage(params: ConsentPageParams): string {
 </head>
 <body>
   <main class="card">
-    <span class="badge">Read-Only MCP Access</span>
+    <span class="badge">MCP OAuth 2.1</span>
     <h1>Authorize ${clientName}</h1>
     <p>
-      <strong>${clientName}</strong> is requesting read-only access to your
-      Actual Budget / NO Finances data.
+      <strong>${clientName}</strong> is requesting access to your Actual Budget
+      / NO Finances server. Choose the permission level to grant:
     </p>
-
-    <div class="scope-box">
-      <strong>This client will be able to read:</strong>
-      <ul>
-        <li>Accounts, balances, and CSP net worth</li>
-        <li>Transactions, payees, rules, and schedules</li>
-        <li>Standard &amp; Conscious Spending Plan (CSP) budgets</li>
-      </ul>
-    </div>
 
     ${errorBlock}
 
@@ -212,7 +233,44 @@ export function renderConsentPage(params: ConsentPageParams): string {
       <input type="hidden" name="resource" value="${escapeHtml(params.resource)}" />
       <input type="hidden" name="nonce" value="${escapeHtml(params.nonce)}" />
 
-      <label for="password">Actual Budget Server Password</label>
+      <fieldset>
+        <legend>Access level</legend>
+        <label class="access-option">
+          <input
+            type="radio"
+            name="access_level"
+            value="read"
+            ${defaultLevel === 'read' ? 'checked' : ''}
+          />
+          <span>
+            <span class="opt-title">Read-only (recommended)</span>
+            <span class="opt-desc">
+              Query accounts, transactions, CSP budgets &amp; trends, net worth,
+              retirement context, recurring charges, rules, and schedules. Cannot
+              modify any data.
+            </span>
+          </span>
+        </label>
+        <label class="access-option">
+          <input
+            type="radio"
+            name="access_level"
+            value="write"
+            ${defaultLevel === 'write' ? 'checked' : ''}
+          />
+          <span>
+            <span class="opt-title">Read &amp; Write</span>
+            <span class="opt-desc">
+              Everything in Read-only, plus categorize transactions (single &amp;
+              bulk), add manual transactions, update CSP targets &amp; notes,
+              create rules, and trigger bank sync. You can revoke access anytime
+              in Settings.
+            </span>
+          </span>
+        </label>
+      </fieldset>
+
+      <label class="field-label" for="password">Actual Budget Server Password</label>
       <input
         id="password"
         name="password"

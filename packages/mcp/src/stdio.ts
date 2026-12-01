@@ -32,7 +32,10 @@ function parseArgs(argv: string[]): Record<string, string> {
   return parsed;
 }
 
-function resolveStdioConfig(argv: string[]): BudgetAuthConfig {
+function resolveStdioConfig(argv: string[]): {
+  auth: BudgetAuthConfig;
+  enableWrite: boolean;
+} {
   const args = parseArgs(argv);
 
   const serverURL = args['server-url'] ?? process.env.ACTUAL_SERVER_URL;
@@ -52,6 +55,12 @@ function resolveStdioConfig(argv: string[]): BudgetAuthConfig {
   const syncTtlSec = Number(
     args['sync-ttl'] ?? process.env.ACTUAL_MCP_SYNC_TTL_SECONDS ?? '30',
   );
+  const enableWriteRaw =
+    args['enable-write'] ?? process.env.ACTUAL_MCP_ENABLE_WRITE ?? 'false';
+  const enableWrite =
+    enableWriteRaw === 'true' ||
+    enableWriteRaw === '1' ||
+    enableWriteRaw === 'yes';
 
   if (!serverURL) {
     throw new Error(
@@ -70,22 +79,25 @@ function resolveStdioConfig(argv: string[]): BudgetAuthConfig {
   }
 
   return {
-    serverURL,
-    syncId,
-    password,
-    sessionToken,
-    encryptionPassword,
-    dataDir,
-    syncTtlMs: Number.isFinite(syncTtlSec) ? syncTtlSec * 1000 : 30_000,
+    auth: {
+      serverURL,
+      syncId,
+      password,
+      sessionToken,
+      encryptionPassword,
+      dataDir,
+      syncTtlMs: Number.isFinite(syncTtlSec) ? syncTtlSec * 1000 : 30_000,
+    },
+    enableWrite,
   };
 }
 
 async function main() {
-  const auth = resolveStdioConfig(process.argv.slice(2));
+  const { auth, enableWrite } = resolveStdioConfig(process.argv.slice(2));
   const engine = new BudgetEngine(auth.dataDir);
   const server = createActualMcpServer(engine, {
     defaultAuth: auth,
-    enableWrite: false,
+    enableWrite,
   });
 
   const transport = new StdioServerTransport();

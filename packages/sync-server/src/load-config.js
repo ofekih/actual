@@ -365,6 +365,12 @@ const configSchema = convict({
       default: 30,
       env: 'ACTUAL_MCP_SYNC_TTL_SECONDS',
     },
+    enableWrite: {
+      doc: 'Allow write tools when authenticating with the static ACTUAL_MCP_TOKEN (OAuth clients choose read-only or read/write per connection on the consent screen).',
+      format: Boolean,
+      default: false,
+      env: 'ACTUAL_MCP_ENABLE_WRITE',
+    },
   },
 });
 

@@ -36,7 +36,7 @@ export type BudgetRunner = {
   withBudget: <T>(
     auth: BudgetAuthConfig,
     fn: (actualApi: BudgetApi, meta: BudgetExecutionMeta) => Promise<T>,
-    opts?: { forceRefresh?: boolean },
+    opts?: { forceRefresh?: boolean; mutates?: boolean },
   ) => Promise<T>;
   shutdown: () => Promise<void>;
 };
@@ -98,7 +98,7 @@ export class BudgetEngine implements BudgetRunner {
   async withBudget<T>(
     auth: BudgetAuthConfig,
     fn: (actualApi: BudgetApi, meta: BudgetExecutionMeta) => Promise<T>,
-    opts?: { forceRefresh?: boolean },
+    opts?: { forceRefresh?: boolean; mutates?: boolean },
   ): Promise<T> {
     const runTask = async (): Promise<T> => {
       const api = await loadActualApi();
@@ -148,16 +148,18 @@ export class BudgetEngine implements BudgetRunner {
         this.lastSyncedAt = Date.now();
         this.lastSyncFailedAt = null;
       } else {
-        const isStale =
+        const shouldPull =
+          opts?.mutates ||
           opts?.forceRefresh ||
           this.lastSyncedAt === null ||
           now - this.lastSyncedAt >= syncTtlMs;
         const inBackoff =
+          !opts?.mutates &&
           !opts?.forceRefresh &&
           this.lastSyncFailedAt !== null &&
           now - this.lastSyncFailedAt < SYNC_FAILURE_BACKOFF_MS;
 
-        if (isStale && !inBackoff) {
+        if (shouldPull && !inBackoff) {
           try {
             await withTimeout(api.sync(), syncTimeoutMs, 'Actual budget sync');
             this.lastSyncedAt = Date.now();
@@ -165,16 +167,33 @@ export class BudgetEngine implements BudgetRunner {
           } catch (err) {
             this.lastSyncFailedAt = Date.now();
             const message = err instanceof Error ? err.message : String(err);
+            if (opts?.mutates) {
+              throw new Error(
+                `Pre-write sync failed (${message}); aborting write to avoid conflicts.`,
+              );
+            }
             syncWarning = `Sync failed (${message}); answered from cached local copy.`;
           }
         }
       }
 
-      return await fn(api, {
+      const result = await fn(api, {
         syncId: auth.syncId,
         lastSyncedAt: this.lastSyncedAt,
         syncWarning,
       });
+
+      if (opts?.mutates) {
+        await withTimeout(
+          api.sync(),
+          syncTimeoutMs,
+          'Actual budget post-write sync',
+        );
+        this.lastSyncedAt = Date.now();
+        this.lastSyncFailedAt = null;
+      }
+
+      return result;
     };
 
     const previous = this.queue;

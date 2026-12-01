@@ -39,5 +39,11 @@ export type {
 } from './csp-math';
 export { handleMcpHttpRequest } from './http';
 export type { McpHttpRequest } from './http';
+export { buildServerInstructions } from './instructions';
 export { createActualMcpServer } from './tools';
 export type { AvailableBudget, McpServerContext } from './tools';
+export {
+  CSP_MONTH_UI_URI,
+  MCP_APP_MIME_TYPE,
+  NET_WORTH_UI_URI,
+} from './ui-apps';

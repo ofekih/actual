@@ -8,11 +8,14 @@ import { getServer, isValidBaseURL } from '#server/server-config';
 import type { OpenIdConfig } from '#types/models';
 
 import { createApiKey, listApiKeys, revokeApiKey } from './api-keys';
+import { listMcpClients, revokeMcpClient } from './mcp-clients';
 
 export type AuthHandlers = {
   'api-keys-list': typeof listApiKeys;
   'api-keys-create': typeof createApiKey;
   'api-keys-revoke': typeof revokeApiKey;
+  'mcp-clients-list': typeof listMcpClients;
+  'mcp-clients-revoke': typeof revokeMcpClient;
   'get-did-bootstrap': typeof didBootstrap;
   'subscribe-needs-bootstrap': typeof needsBootstrap;
   'subscribe-bootstrap': typeof bootstrap;
@@ -31,6 +34,8 @@ export const app = createApp<AuthHandlers>();
 app.method('api-keys-list', listApiKeys);
 app.method('api-keys-create', createApiKey);
 app.method('api-keys-revoke', revokeApiKey);
+app.method('mcp-clients-list', listMcpClients);
+app.method('mcp-clients-revoke', revokeMcpClient);
 app.method('get-did-bootstrap', didBootstrap);
 app.method('subscribe-needs-bootstrap', needsBootstrap);
 app.method('subscribe-bootstrap', bootstrap);

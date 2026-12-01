@@ -15,6 +15,7 @@ export type OAuthClientRecord = {
 
 export type OAuthCodeRecord = {
   clientId: string;
+  clientName: string | null;
   redirectUri: string;
   codeChallenge: string;
   scope: string;
@@ -26,13 +27,24 @@ export type OAuthCodeRecord = {
 };
 
 export type OAuthTokenRecord = {
+  id: string;
   clientId: string;
+  clientName: string | null;
   scope: string;
   resource: string | null;
   userId: string;
   actualSessionToken: string;
   syncId: string | null;
   accessExpiresAt: number;
+  refreshExpiresAt: number;
+};
+
+export type McpClientConnectionRecord = {
+  id: string;
+  clientId: string;
+  clientName: string;
+  scope: string;
+  createdAt: number;
   refreshExpiresAt: number;
 };
 
@@ -50,6 +62,14 @@ const MAX_CIMD_BYTES = 64 * 1024;
 
 let tablesInitialized = false;
 
+function ensureColumn(table: string, column: string, columnDef: string): void {
+  const db = getAccountDb();
+  const cols: Array<{ name: string }> = db.all(`PRAGMA table_info(${table})`);
+  if (!cols.some(c => c.name === column)) {
+    db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${columnDef};`);
+  }
+}
+
 export function ensureMcpOAuthTables(): void {
   if (tablesInitialized) return;
   const db = getAccountDb();
@@ -65,6 +85,7 @@ export function ensureMcpOAuthTables(): void {
     CREATE TABLE IF NOT EXISTS mcp_oauth_codes (
       code_hash TEXT PRIMARY KEY NOT NULL,
       client_id TEXT NOT NULL,
+      client_name TEXT,
       redirect_uri TEXT NOT NULL,
       code_challenge TEXT NOT NULL,
       scope TEXT NOT NULL,
@@ -77,7 +98,9 @@ export function ensureMcpOAuthTables(): void {
     CREATE TABLE IF NOT EXISTS mcp_oauth_tokens (
       access_token_hash TEXT PRIMARY KEY NOT NULL,
       refresh_token_hash TEXT UNIQUE NOT NULL,
+      token_id TEXT,
       client_id TEXT NOT NULL,
+      client_name TEXT,
       scope TEXT NOT NULL,
       resource TEXT,
       user_id TEXT NOT NULL,
@@ -92,6 +115,10 @@ export function ensureMcpOAuthTables(): void {
       expires_at INTEGER NOT NULL
     );
   `);
+  // Idempotently upgrade existing Phase 1 SQLite databases on Cloud Run
+  ensureColumn('mcp_oauth_codes', 'client_name', 'TEXT');
+  ensureColumn('mcp_oauth_tokens', 'token_id', 'TEXT');
+  ensureColumn('mcp_oauth_tokens', 'client_name', 'TEXT');
   tablesInitialized = true;
 }
 
@@ -330,6 +357,7 @@ export async function resolveOAuthClient(
 
 export function issueAuthorizationCode(params: {
   clientId: string;
+  clientName?: string | null;
   redirectUri: string;
   codeChallenge: string;
   scope: string;
@@ -346,11 +374,12 @@ export function issueAuthorizationCode(params: {
   const code = `amcp_code_${randomBytes(32).toString('base64url')}`;
   db.mutate(
     `INSERT INTO mcp_oauth_codes
-       (code_hash, client_id, redirect_uri, code_challenge, scope, resource, user_id, actual_session_token, sync_id, expires_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       (code_hash, client_id, client_name, redirect_uri, code_challenge, scope, resource, user_id, actual_session_token, sync_id, expires_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       sha256Hex(code),
       params.clientId,
+      params.clientName ?? null,
       params.redirectUri,
       params.codeChallenge,
       params.scope,
@@ -372,6 +401,7 @@ export function consumeAuthorizationCode(code: string): OAuthCodeRecord | null {
   const row:
     | {
         client_id: string;
+        client_name: string | null;
         redirect_uri: string;
         code_challenge: string;
         scope: string;
@@ -394,6 +424,7 @@ export function consumeAuthorizationCode(code: string): OAuthCodeRecord | null {
 
   return {
     clientId: row.client_id,
+    clientName: row.client_name ?? null,
     redirectUri: row.redirect_uri,
     codeChallenge: row.code_challenge,
     scope: row.scope,
@@ -407,12 +438,15 @@ export function consumeAuthorizationCode(code: string): OAuthCodeRecord | null {
 
 export function issueTokenPair(params: {
   clientId: string;
+  clientName?: string | null;
   scope: string;
   resource: string | null;
   userId: string;
   actualSessionToken: string;
   syncId: string | null;
+  tokenId?: string | null;
 }): {
+  id: string;
   accessToken: string;
   refreshToken: string;
   expiresIn: number;
@@ -425,17 +459,21 @@ export function issueTokenPair(params: {
     now,
   ]);
 
+  const tokenId =
+    params.tokenId || `amcp_conn_${randomBytes(12).toString('base64url')}`;
   const accessToken = `amcp_at_${randomBytes(32).toString('base64url')}`;
   const refreshToken = `amcp_rt_${randomBytes(32).toString('base64url')}`;
 
   db.mutate(
     `INSERT INTO mcp_oauth_tokens
-       (access_token_hash, refresh_token_hash, client_id, scope, resource, user_id, actual_session_token, sync_id, access_expires_at, refresh_expires_at, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       (access_token_hash, refresh_token_hash, token_id, client_id, client_name, scope, resource, user_id, actual_session_token, sync_id, access_expires_at, refresh_expires_at, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       sha256Hex(accessToken),
       sha256Hex(refreshToken),
+      tokenId,
       params.clientId,
+      params.clientName ?? null,
       params.scope,
       params.resource,
       params.userId,
@@ -448,6 +486,7 @@ export function issueTokenPair(params: {
   );
 
   return {
+    id: tokenId,
     accessToken,
     refreshToken,
     expiresIn: ACCESS_TOKEN_TTL_SECONDS,
@@ -474,7 +513,10 @@ export function validateAccessToken(
   ensureMcpOAuthTables();
   const row:
     | {
+        access_token_hash: string;
+        token_id: string | null;
         client_id: string;
+        client_name: string | null;
         scope: string;
         resource: string | null;
         user_id: string;
@@ -492,7 +534,9 @@ export function validateAccessToken(
   if (!isActualSessionStillValid(row.actual_session_token)) return null;
 
   return {
+    id: row.token_id ?? row.access_token_hash.slice(0, 24),
     clientId: row.client_id,
+    clientName: row.client_name ?? null,
     scope: row.scope,
     resource: row.resource,
     userId: row.user_id,
@@ -507,6 +551,7 @@ export function rotateRefreshToken(
   refreshToken: string,
   clientId: string,
 ): {
+  id: string;
   accessToken: string;
   refreshToken: string;
   expiresIn: number;
@@ -520,7 +565,9 @@ export function rotateRefreshToken(
   const row:
     | {
         access_token_hash: string;
+        token_id: string | null;
         client_id: string;
+        client_name: string | null;
         scope: string;
         resource: string | null;
         user_id: string;
@@ -554,11 +601,13 @@ export function rotateRefreshToken(
 
   return issueTokenPair({
     clientId: row.client_id,
+    clientName: row.client_name,
     scope: row.scope,
     resource: row.resource,
     userId: row.user_id,
     actualSessionToken: row.actual_session_token,
     syncId: row.sync_id,
+    tokenId: row.token_id,
   });
 }
 
@@ -570,6 +619,84 @@ export function revokeToken(token: string): void {
     'DELETE FROM mcp_oauth_tokens WHERE access_token_hash = ? OR refresh_token_hash = ?',
     [hash, hash],
   );
+}
+
+function formatFallbackClientName(clientId: string): string {
+  if (clientId.startsWith('https://')) {
+    try {
+      return new URL(clientId).hostname;
+    } catch {
+      return clientId;
+    }
+  }
+  return clientId;
+}
+
+export function listUserMcpConnections(
+  userId: string,
+): McpClientConnectionRecord[] {
+  ensureMcpOAuthTables();
+  const db = getAccountDb();
+  const now = nowSeconds();
+  db.mutate('DELETE FROM mcp_oauth_tokens WHERE refresh_expires_at <= ?', [
+    now,
+  ]);
+
+  const rows: Array<{
+    access_token_hash: string;
+    token_id: string | null;
+    client_id: string;
+    token_client_name: string | null;
+    registered_client_name: string | null;
+    scope: string;
+    actual_session_token: string;
+    created_at: number;
+    refresh_expires_at: number;
+  }> = db.all(
+    `SELECT
+       t.access_token_hash,
+       t.token_id,
+       t.client_id,
+       t.client_name AS token_client_name,
+       c.client_name AS registered_client_name,
+       t.scope,
+       t.actual_session_token,
+       t.created_at,
+       t.refresh_expires_at
+     FROM mcp_oauth_tokens t
+     LEFT JOIN mcp_oauth_clients c ON c.client_id = t.client_id
+     WHERE t.user_id = ?
+     ORDER BY t.created_at DESC`,
+    [userId],
+  );
+
+  return rows
+    .filter(row => isActualSessionStillValid(row.actual_session_token))
+    .map(row => ({
+      id: row.token_id ?? row.access_token_hash.slice(0, 24),
+      clientId: row.client_id,
+      clientName:
+        row.token_client_name ||
+        row.registered_client_name ||
+        formatFallbackClientName(row.client_id),
+      scope: row.scope,
+      createdAt: row.created_at * 1000,
+      refreshExpiresAt: row.refresh_expires_at * 1000,
+    }));
+}
+
+export function revokeUserMcpConnection(
+  userId: string,
+  connectionId: string,
+): boolean {
+  if (!connectionId) return false;
+  ensureMcpOAuthTables();
+  const result = getAccountDb().mutate(
+    `DELETE FROM mcp_oauth_tokens
+     WHERE user_id = ? AND (token_id = ? OR substr(access_token_hash, 1, 24) = ?)`,
+    [userId, connectionId, connectionId],
+  );
+  return Boolean(result?.changes && result.changes > 0);
 }
 
 export function listUserBudgets(userId: string): UserBudgetSummary[] {

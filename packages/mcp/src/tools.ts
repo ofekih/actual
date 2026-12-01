@@ -1,12 +1,8 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 
-import type {
-  BudgetApi,
-  BudgetAuthConfig,
-  BudgetExecutionMeta,
-  BudgetRunner,
-} from './budget-engine';
+import { registerAnalyticsTools } from './analytics-tools';
+import type { BudgetRunner } from './budget-engine';
 import {
   amountToCents,
   centsToAmount,
@@ -22,52 +18,34 @@ import {
   roundPct,
   subMonths,
 } from './csp-math';
-import type { CspAccountTypeMap, CspCategoryGroupInput } from './csp-math';
+import type { CspCategoryGroupInput } from './csp-math';
+import { buildServerInstructions } from './instructions';
+import { registerMcpPrompts } from './prompts';
+import {
+  budgetIdSchema,
+  loadLookupMaps,
+  parseCspAccountTypes,
+  READ_ONLY_ANNOTATIONS,
+  resolveAuthForBudget,
+  toErrorContent,
+  toJsonContent,
+} from './shared-helpers';
+import type {
+  AqlResult,
+  AvailableBudget,
+  McpServerContext,
+  TxRow,
+} from './shared-helpers';
+import {
+  CSP_MONTH_UI_URI,
+  NET_WORTH_UI_URI,
+  registerMcpUiResources,
+} from './ui-apps';
+import { registerWriteTools } from './write-tools';
+
+export type { AvailableBudget, McpServerContext };
 
 declare const __MCP_VERSION__: string | undefined;
-
-export type AvailableBudget = {
-  syncId: string;
-  name: string;
-  encrypted?: boolean;
-};
-
-export type McpServerContext = {
-  defaultAuth: BudgetAuthConfig;
-  availableBudgets?: AvailableBudget[];
-  /**
-   * Reserved for Phase 2 write tools. Currently strictly read-only.
-   */
-  enableWrite?: boolean;
-};
-
-type AqlResult<T> = {
-  data?: T[];
-};
-
-type TxRow = {
-  id: string;
-  date: string;
-  amount: number;
-  account: string;
-  payee?: string | null;
-  imported_payee?: string | null;
-  category?: string | null;
-  csp_category?: string | null;
-  notes?: string | null;
-  cleared?: boolean;
-  reconciled?: boolean;
-  transfer_id?: string | null;
-  is_child?: boolean;
-  is_parent?: boolean;
-};
-
-const READ_ONLY_ANNOTATIONS = {
-  readOnlyHint: true,
-  destructiveHint: false,
-  idempotentHint: true,
-  openWorldHint: false,
-} as const;
 
 const ALLOWED_AQL_TABLES = [
   'transactions',
@@ -83,153 +61,23 @@ const ALLOWED_AQL_TABLES = [
   'tags',
 ] as const;
 
-function parseCspAccountTypes(
-  prefs: Record<string, unknown>,
-): CspAccountTypeMap {
-  const raw = prefs['csp-account-types'];
-  if (typeof raw !== 'string' || !raw) return {};
-  try {
-    const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === 'object'
-      ? (parsed as CspAccountTypeMap)
-      : {};
-  } catch {
-    return {};
-  }
-}
-
-function resolveAuthForBudget(
-  context: McpServerContext,
-  requestedBudget?: string,
-): BudgetAuthConfig {
-  if (!requestedBudget) {
-    return context.defaultAuth;
-  }
-
-  const trimmed = requestedBudget.trim();
-  if (!trimmed || trimmed === context.defaultAuth.syncId) {
-    return context.defaultAuth;
-  }
-
-  const available = context.availableBudgets ?? [];
-  const lower = trimmed.toLowerCase();
-  const match = available.find(
-    b => b.syncId === trimmed || b.name.toLowerCase() === lower,
-  );
-  if (!match) {
-    const names = available.map(b => `${b.name} (${b.syncId})`).join(', ');
-    throw new Error(
-      `Unknown or unauthorized budget "${requestedBudget}". Available budgets: ${names || context.defaultAuth.syncId}`,
-    );
-  }
-
-  return {
-    ...context.defaultAuth,
-    syncId: match.syncId,
-  };
-}
-
-function toJsonContent(
-  payload: Record<string, unknown>,
-  meta?: BudgetExecutionMeta,
-) {
-  const output = meta?.syncWarning
-    ? { ...payload, sync_warning: meta.syncWarning }
-    : payload;
-  return {
-    content: [
-      {
-        type: 'text' as const,
-        text: JSON.stringify(output, null, 2),
-      },
-    ],
-  };
-}
-
-function toErrorContent(error: unknown) {
-  const message = error instanceof Error ? error.message : String(error);
-  return {
-    isError: true,
-    content: [
-      {
-        type: 'text' as const,
-        text: JSON.stringify({ error: message }, null, 2),
-      },
-    ],
-  };
-}
-
-async function loadLookupMaps(actualApi: BudgetApi) {
-  const [accounts, categories, categoryGroups, cspGroups, payees, prefs] =
-    await Promise.all([
-      actualApi.getAccounts(),
-      actualApi.getCategories(),
-      actualApi.getCategoryGroups(),
-      actualApi.getCspCategoryGroups(),
-      actualApi.getPayees(),
-      actualApi.getPreferences(),
-    ]);
-
-  const accountById = new Map(accounts.map(a => [a.id, a]));
-  const categoryById = new Map(categories.map(c => [c.id, c]));
-  const categoryGroupById = new Map(categoryGroups.map(g => [g.id, g]));
-  const payeeById = new Map(payees.map(p => [p.id, p]));
-
-  const cspGroupById = new Map(cspGroups.map(g => [g.id, g]));
-  const cspCategoryById = new Map<
-    string,
-    {
-      id: string;
-      name: string;
-      group: string;
-      moving_average_months?: number | null;
-    }
-  >();
-  for (const group of cspGroups) {
-    for (const cat of group.categories ?? []) {
-      cspCategoryById.set(cat.id, cat);
-    }
-  }
-
-  const cspAccountTypes = parseCspAccountTypes(
-    prefs as unknown as Record<string, unknown>,
-  );
-
-  return {
-    accounts,
-    categories,
-    categoryGroups,
-    cspGroups,
-    payees,
-    prefs,
-    accountById,
-    categoryById,
-    categoryGroupById,
-    cspGroupById,
-    cspCategoryById,
-    payeeById,
-    cspAccountTypes,
-  };
-}
-
 export function createActualMcpServer(
   runner: BudgetRunner,
   context: McpServerContext,
 ): McpServer {
   const version =
     typeof __MCP_VERSION__ === 'string' ? __MCP_VERSION__ : '26.11.0';
+  const enableWrite = Boolean(context.enableWrite);
 
-  const server = new McpServer({
-    name: 'actual-budget',
-    version,
-  });
-
-  const budgetIdSchema = z
-    .string()
-    .optional()
-    .describe(
-      'Optional budget sync ID or budget name (only needed if you have multiple budgets).',
-    );
+  const server = new McpServer(
+    {
+      name: 'actual-budget',
+      version,
+    },
+    {
+      instructions: buildServerInstructions(enableWrite),
+    },
+  );
 
   // 1. get_budget_info
   server.registerTool(
@@ -929,6 +777,11 @@ export function createActualMcpServer(
         budget_id: budgetIdSchema,
       },
       annotations: READ_ONLY_ANNOTATIONS,
+      _meta: {
+        ui: {
+          resourceUri: CSP_MONTH_UI_URI,
+        },
+      },
     },
     async ({ month, include_net_worth_accounts = false, budget_id }) => {
       try {
@@ -1086,6 +939,7 @@ export function createActualMcpServer(
           return toJsonContent(
             summary as unknown as Record<string, unknown>,
             meta,
+            { includeStructuredContent: true },
           );
         });
       } catch (err) {
@@ -1123,6 +977,11 @@ export function createActualMcpServer(
         budget_id: budgetIdSchema,
       },
       annotations: READ_ONLY_ANNOTATIONS,
+      _meta: {
+        ui: {
+          resourceUri: NET_WORTH_UI_URI,
+        },
+      },
     },
     async ({ start_month, end_month, include_accounts, budget_id }) => {
       try {
@@ -1165,6 +1024,7 @@ export function createActualMcpServer(
                 ...snapshot,
               },
               meta,
+              { includeStructuredContent: true },
             );
           }
 
@@ -1247,6 +1107,7 @@ export function createActualMcpServer(
               months: series,
             },
             meta,
+            { includeStructuredContent: true },
           );
         });
       } catch (err) {
@@ -1687,6 +1548,18 @@ export function createActualMcpServer(
       }
     },
   );
+
+  // 12–16. Read-only analytics tools (CSP trends, retirement context, uncategorized, recurring, notes)
+  registerAnalyticsTools(server, runner, context);
+
+  // 17–23. Opt-in write tools (enabled only when OAuth scope includes `mcp:write` or config enables write)
+  if (enableWrite) {
+    registerWriteTools(server, runner, context);
+  }
+
+  // Reusable MCP workflow prompts & interactive MCP App UI resources
+  registerMcpPrompts(server, enableWrite);
+  registerMcpUiResources(server);
 
   return server;
 }
