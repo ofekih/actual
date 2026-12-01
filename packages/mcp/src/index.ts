@@ -39,6 +39,12 @@ export type {
 } from './csp-math';
 export { handleMcpHttpRequest } from './http';
 export type { McpHttpRequest } from './http';
+export {
+  buildServerIcons,
+  MCP_SERVER_ICON_DATA_URI,
+  MCP_SERVER_ICON_SVG,
+} from './icon';
+export type { McpServerIcon } from './icon';
 export { buildServerInstructions } from './instructions';
 export { createActualMcpServer } from './tools';
 export type { AvailableBudget, McpServerContext } from './tools';

@@ -19,6 +19,7 @@ import {
   subMonths,
 } from './csp-math';
 import type { CspCategoryGroupInput } from './csp-math';
+import { buildServerIcons } from './icon';
 import { buildServerInstructions } from './instructions';
 import { registerMcpPrompts } from './prompts';
 import {
@@ -72,7 +73,12 @@ export function createActualMcpServer(
   const server = new McpServer(
     {
       name: 'actual-budget',
+      title: 'NO Finances',
       version,
+      description:
+        'Personal finance, Conscious Spending Plan (CSP), net worth, and retirement tools for NO Finances (Actual Budget).',
+      ...(context.publicBaseUrl ? { websiteUrl: context.publicBaseUrl } : {}),
+      icons: buildServerIcons(context.publicBaseUrl),
     },
     {
       instructions: buildServerInstructions(enableWrite),

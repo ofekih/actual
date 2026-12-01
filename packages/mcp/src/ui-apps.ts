@@ -1,5 +1,7 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 
+import { MCP_SERVER_ICON_DATA_URI } from './icon';
+
 export const CSP_MONTH_UI_URI = 'ui://actual-budget/csp-month.html';
 export const NET_WORTH_UI_URI = 'ui://actual-budget/net-worth.html';
 export const MCP_APP_MIME_TYPE = 'text/html;profile=mcp-app';
@@ -153,7 +155,14 @@ body {
 .bar-fill.over { background: var(--bad); }
 .bar-fill.good { background: var(--good); }
 .empty { color: var(--muted); padding: 24px 0; text-align: center; }
+.brand-head { display: flex; align-items: center; gap: 8px; }
+.brand-icon { width: 24px; height: 24px; border-radius: 6px; flex-shrink: 0; }
 `;
+
+const BRAND_ICON_IMG =
+  '<img class="brand-icon" src="' +
+  MCP_SERVER_ICON_DATA_URI +
+  '" alt="NO Finances" />';
 
 export const CSP_MONTH_APP_HTML = `<!DOCTYPE html>
 <html lang="en">
@@ -200,7 +209,7 @@ export const CSP_MONTH_APP_HTML = `<!DOCTYPE html>
       }).join('');
 
       root.innerHTML =
-        '<div class="header"><h1 class="title">Conscious Spending Plan — ' + esc(data.month || '') + '</h1>' +
+        '<div class="header"><div class="brand-head">${BRAND_ICON_IMG}<h1 class="title">Conscious Spending Plan — ' + esc(data.month || '') + '</h1></div>' +
         '<span class="sub">Net Worth: ' + fmtMoney(nw.totalNetWorth) + '</span></div>' +
         '<div class="kpis">' +
           '<div class="kpi"><div class="kpi-label">Actual Income</div><div class="kpi-val">' + fmtMoney(inc.actual) + '</div><div class="kpi-sub">Planned: ' + fmtMoney(inc.planned) + '</div></div>' +
@@ -223,7 +232,7 @@ export const NET_WORTH_APP_HTML = `<!DOCTYPE html>
   <style>
     ${SHARED_STYLES}
     .chart { width: 100%; height: 180px; margin-bottom: 14px; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 10px; }
-    svg { width: 100%; height: 100%; overflow: visible; }
+    .chart svg { width: 100%; height: 100%; overflow: visible; }
   </style>
 </head>
 <body>
@@ -277,7 +286,7 @@ export const NET_WORTH_APP_HTML = `<!DOCTYPE html>
           }).join('');
       }
       root.innerHTML =
-        '<div class="header"><h1 class="title">CSP Net Worth</h1><span class="sub">' + subtitle + '</span></div>' +
+        '<div class="header"><div class="brand-head">${BRAND_ICON_IMG}<h1 class="title">CSP Net Worth</h1></div><span class="sub">' + subtitle + '</span></div>' +
         '<div class="kpis">' +
           '<div class="kpi"><div class="kpi-label">Total Net Worth</div><div class="kpi-val ' + (snap.totalNetWorth >= 0 ? 'good' : 'bad') + '">' + fmtMoney(snap.totalNetWorth) + '</div></div>' +
           '<div class="kpi"><div class="kpi-label">Investments</div><div class="kpi-val">' + fmtMoney(snap.investments) + '</div></div>' +

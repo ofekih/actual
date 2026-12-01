@@ -90,6 +90,15 @@ describe('MCP OAuth 2.1 and discovery endpoints', () => {
       scopes_supported: ['mcp:read', 'mcp:write'],
       client_id_metadata_document_supported: true,
     });
+
+    const iconRes = await request(app).get('/mcp/icon.svg');
+    expect(iconRes.status).toBe(200);
+    expect(iconRes.headers['content-type']).toContain('image/svg+xml');
+    const svgText = Buffer.isBuffer(iconRes.body)
+      ? iconRes.body.toString('utf-8')
+      : String(iconRes.text ?? '');
+    expect(svgText).toContain('<svg');
+    expect(svgText).toContain('<polygon');
   });
 
   it('returns 401 with WWW-Authenticate resource_metadata when unauthenticated', async () => {

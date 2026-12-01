@@ -17,6 +17,7 @@ export type McpServerContext = {
   defaultAuth: BudgetAuthConfig;
   availableBudgets?: AvailableBudget[];
   enableWrite?: boolean;
+  publicBaseUrl?: string;
 };
 
 export type AqlResult<T> = {

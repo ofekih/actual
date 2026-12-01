@@ -1,3 +1,5 @@
+import { MCP_SERVER_ICON_SVG } from '@actual-app/mcp';
+
 export type ConsentPageParams = {
   clientName: string;
   redirectHost: string;
@@ -34,6 +36,7 @@ export function renderConsentPage(params: ConsentPageParams): string {
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <link rel="icon" type="image/svg+xml" href="/mcp/icon.svg" />
   <title>Authorize MCP Client — NO Finances</title>
   <style>
     :root {
@@ -88,6 +91,22 @@ export function renderConsentPage(params: ConsentPageParams): string {
       padding: 28px;
       box-shadow: 0 12px 32px rgba(0, 0, 0, 0.08);
     }
+    .brand-row {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 14px;
+    }
+    .brand-logo {
+      width: 44px;
+      height: 44px;
+      flex-shrink: 0;
+    }
+    .brand-logo svg {
+      width: 44px;
+      height: 44px;
+      display: block;
+    }
     .badge {
       display: inline-block;
       padding: 4px 10px;
@@ -96,7 +115,6 @@ export function renderConsentPage(params: ConsentPageParams): string {
       font-weight: 600;
       background: var(--badge-bg);
       color: var(--badge-text);
-      margin-bottom: 12px;
     }
     h1 {
       margin: 0 0 8px;
@@ -215,7 +233,10 @@ export function renderConsentPage(params: ConsentPageParams): string {
 </head>
 <body>
   <main class="card">
-    <span class="badge">MCP OAuth 2.1</span>
+    <div class="brand-row">
+      <div class="brand-logo">${MCP_SERVER_ICON_SVG}</div>
+      <span class="badge">NO Finances · MCP OAuth 2.1</span>
+    </div>
     <h1>Authorize ${clientName}</h1>
     <p>
       <strong>${clientName}</strong> is requesting access to your Actual Budget

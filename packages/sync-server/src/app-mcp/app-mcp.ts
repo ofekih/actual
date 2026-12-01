@@ -1,7 +1,11 @@
 import os from 'node:os';
 import path from 'node:path';
 
-import { BudgetEngine, handleMcpHttpRequest } from '@actual-app/mcp';
+import {
+  BudgetEngine,
+  handleMcpHttpRequest,
+  MCP_SERVER_ICON_SVG,
+} from '@actual-app/mcp';
 import type { BudgetAuthConfig } from '@actual-app/mcp';
 import express from 'express';
 import type { Request, Response } from 'express';
@@ -289,11 +293,18 @@ mcpApp.post(
   },
 );
 
+// Public SVG icon for MCP clients (serverInfo.icons) and OAuth consent favicon
+mcpApp.get('/icon.svg', (_req, res) => {
+  res.setHeader('Content-Type', 'image/svg+xml; charset=utf-8');
+  res.setHeader('Cache-Control', 'public, max-age=86400');
+  res.status(200).send(MCP_SERVER_ICON_SVG);
+});
+
 function setConsentCsp(res: Response): void {
   setNoStoreHeaders(res);
   res.setHeader(
     'Content-Security-Policy',
-    "default-src 'none'; style-src 'unsafe-inline'; form-action 'self' https: http://localhost:* http://127.0.0.1:*; frame-ancestors 'none'",
+    "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; form-action 'self' https: http://localhost:* http://127.0.0.1:*; frame-ancestors 'none'",
   );
   res.setHeader('X-Frame-Options', 'DENY');
 }
@@ -719,6 +730,7 @@ mcpApp.all('/', async (req, res) => {
     defaultAuth,
     availableBudgets,
     enableWrite,
+    publicBaseUrl: getPublicBaseUrl(req),
   });
 });
 
