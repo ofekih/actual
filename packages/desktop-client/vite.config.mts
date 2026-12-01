@@ -424,6 +424,8 @@ export default defineConfig(async ({ mode, command }) => {
                 /^\/kcab\/.*$/,
                 /^\/plugin-data\/.*$/,
                 /^\/enablebanking\/.*$/,
+                /^\/mcp(\/|\?|$)/,
+                /^\/\.well-known\//,
                 // Auth-proxy callbacks (Cloudflare Access, oauth2-proxy,
                 // Authentik) must reach the network to set their cookies.
                 /^\/cdn-cgi\/.*$/,

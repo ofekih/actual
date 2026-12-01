@@ -55,4 +55,16 @@ describe('reloadFromServer', () => {
     expect(isServedFromCache('/')).toBe(true);
     expect(isServedFromCache('/budget')).toBe(true);
   });
+
+  it('bypasses service worker cache for MCP OAuth and well-known endpoints', () => {
+    expect(
+      isServedFromCache(
+        '/mcp/oauth/authorize?response_type=code&client_id=test',
+      ),
+    ).toBe(false);
+    expect(isServedFromCache('/mcp')).toBe(false);
+    expect(isServedFromCache('/.well-known/oauth-authorization-server')).toBe(
+      false,
+    );
+  });
 });
