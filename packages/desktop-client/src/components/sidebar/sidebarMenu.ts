@@ -33,8 +33,8 @@ export function isSettingsSection(
 }
 
 export function isSidebarMenuItemLocked(id: SidebarMenuItemId): boolean {
-  // CSP is this fork's default page, so it stays locked alongside budget.
-  return id === 'budget' || id === 'csp';
+  // CSP is this fork's default page, so only it stays locked in the sidebar.
+  return id === 'csp';
 }
 
 export function isSettingsSectionOnMobile(id: SettingsSectionId): boolean {

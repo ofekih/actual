@@ -80,7 +80,7 @@ describe('parseSidebarMenuItems', () => {
     expect(items.find(item => item.id === 'payees')?.hidden).toBe(true);
   });
 
-  it('always keeps budget and CSP in the sidebar', () => {
+  it('always keeps CSP in the sidebar and allows hiding budget', () => {
     const items = parseSidebarMenuItems(
       JSON.stringify(
         getDefaultSidebarMenuItems().map(item => ({ ...item, hidden: true })),
@@ -88,9 +88,9 @@ describe('parseSidebarMenuItems', () => {
     );
 
     expect(items.filter(item => !item.hidden)).toEqual([
-      { id: 'budget', hidden: false },
       { id: 'csp', hidden: false },
     ]);
+    expect(items.find(item => item.id === 'budget')?.hidden).toBe(true);
     expect(items.find(item => item.id === 'reports')?.hidden).toBe(true);
   });
 });

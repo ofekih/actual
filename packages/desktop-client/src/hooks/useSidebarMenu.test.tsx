@@ -18,11 +18,14 @@ vi.mock('#hooks/useIsTestEnv', () => ({
   useIsTestEnv: vi.fn(),
 }));
 
-function renderSidebarMenu(initialPath: string) {
+function renderSidebarMenu(
+  initialPath: string,
+  sidebarMenuItems: unknown[] = [{ id: 'reports', hidden: true }],
+) {
   const store = createTestAppStore();
   store.dispatch(
     mergeSyncedPrefs({
-      'sidebar-menu-items': JSON.stringify([{ id: 'reports', hidden: true }]),
+      'sidebar-menu-items': JSON.stringify(sidebarMenuItems),
     }),
   );
 
@@ -88,5 +91,18 @@ describe('useSidebarMenu', () => {
     const { settingsItems } = renderSidebarMenu('/budget').current;
 
     expect(settingsItems.map(item => item.id)).not.toContain('reports');
+  });
+
+  it('leaves a hidden budget page out of the sidebar and settings', () => {
+    const { sidebarItems, settingsItems } = renderSidebarMenu('/csp', [
+      { id: 'budget', hidden: true },
+    ]).current;
+
+    expect(sidebarItems.map(item => item.id)).toEqual([
+      'csp',
+      'reports',
+      'schedules',
+    ]);
+    expect(settingsItems.map(item => item.id)).not.toContain('budget');
   });
 });

@@ -30,6 +30,7 @@ function renderSettings(sidebarMenuItems: unknown[]) {
       <MemoryRouter initialEntries={['/settings/general']}>
         <Routes>
           <Route path="/settings/general" element={<SidebarSettings />} />
+          <Route path="/budget" element={<div>Budget page</div>} />
           <Route path="/reports" element={<div>Reports page</div>} />
         </Routes>
       </MemoryRouter>
@@ -57,5 +58,14 @@ describe('SidebarSettings', () => {
     expect(
       screen.queryByRole('button', { name: 'Open Reports' }),
     ).not.toBeInTheDocument();
+  });
+
+  it('allows toggling off budget and opening it while hidden', async () => {
+    renderSettings([{ id: 'budget', hidden: false }]);
+
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Budget' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Open Budget' }));
+
+    expect(screen.getByText('Budget page')).toBeInTheDocument();
   });
 });

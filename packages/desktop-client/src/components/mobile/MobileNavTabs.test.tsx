@@ -1,9 +1,10 @@
 import { MemoryRouter } from 'react-router';
 
-import { act, render } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createTestAppStore, TestProviders } from '#mocks';
+import { mergeSyncedPrefs } from '#prefs/prefsSlice';
 
 import { MOBILE_NAV_HEIGHT, MobileNavTabs } from './MobileNavTabs';
 
@@ -108,5 +109,27 @@ describe('MobileNavTabs', () => {
     });
 
     expect(store.getState().notifications.inset?.bottom).toBe(defaultBottom);
+  });
+
+  it('hides the Budget tab when budget is hidden in sidebar preferences', () => {
+    const store = createTestAppStore();
+    store.dispatch(
+      mergeSyncedPrefs({
+        'sidebar-menu-items': JSON.stringify([{ id: 'budget', hidden: true }]),
+      }),
+    );
+
+    render(
+      <TestProviders store={store}>
+        <MemoryRouter initialEntries={['/csp']}>
+          <MobileNavTabs />
+        </MemoryRouter>
+      </TestProviders>,
+    );
+
+    expect(
+      screen.queryByRole('link', { name: 'Budget' }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'CSP' })).toBeInTheDocument();
   });
 });

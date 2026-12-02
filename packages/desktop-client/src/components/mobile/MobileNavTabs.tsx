@@ -20,6 +20,7 @@ import { useDrag } from '@use-gesture/react';
 
 import { useIsTestEnv } from '#hooks/useIsTestEnv';
 import { useScrollListener } from '#hooks/useScrollListener';
+import { useSidebarMenu } from '#hooks/useSidebarMenu';
 import { setNotificationInset } from '#notifications/notificationsSlice';
 import { useDispatch } from '#redux';
 
@@ -122,13 +123,21 @@ export function MobileNavTabs() {
     };
   }, [dispatch, isNarrowWidth, navbarState]);
 
+  const { items: sidebarMenuItems } = useSidebarMenu();
+  const isBudgetHidden =
+    sidebarMenuItems.find(item => item.id === 'budget')?.hidden ?? false;
+
   const navTabs = [
-    {
-      name: t('Budget'),
-      path: '/budget',
-      style: navTabStyle,
-      Icon: SvgWallet,
-    },
+    ...(!isBudgetHidden
+      ? [
+          {
+            name: t('Budget'),
+            path: '/budget',
+            style: navTabStyle,
+            Icon: SvgWallet,
+          },
+        ]
+      : []),
     {
       name: t('CSP'),
       path: '/csp',
