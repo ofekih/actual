@@ -190,6 +190,8 @@ wellKnownApp.get('/oauth-authorization-server', (req, res) => {
     code_challenge_methods_supported: ['S256'],
     scopes_supported: SUPPORTED_SCOPES,
     client_id_metadata_document_supported: true,
+    logo_uri:
+      'https://lh3.googleusercontent.com/d/1qGrEKy5pxC6YuZoZ1-oEf2Moii77OA-P=s128',
   });
 });
 
