@@ -240,8 +240,9 @@ export function renderConsentPage(params: ConsentPageParams): string {
     </div>
     <h1>Authorize ${clientName}</h1>
     <p>
-      <strong>${clientName}</strong> is requesting access to your Actual Budget
-      / NO Finances server. Choose the permission level to grant:
+      <strong>${clientName}</strong> is requesting access to
+      <strong>NO Finances</strong> (Nicole &amp; Ofek Gila&apos;s personal
+      finance server). Choose the permission level to grant:
     </p>
 
     ${errorBlock}
@@ -267,9 +268,9 @@ export function renderConsentPage(params: ConsentPageParams): string {
           <span>
             <span class="opt-title">Read-only (recommended)</span>
             <span class="opt-desc">
-              Query accounts, transactions, CSP budgets &amp; trends, net worth,
-              retirement context, recurring charges, rules, and schedules. Cannot
-              modify any data.
+              Query accounts, transactions, payees, tags, CSP budgets &amp;
+              trends, net worth, retirement context, recurring charges, rules,
+              and schedules. Cannot modify any data.
             </span>
           </span>
         </label>
@@ -283,10 +284,11 @@ export function renderConsentPage(params: ConsentPageParams): string {
           <span>
             <span class="opt-title">Read &amp; Write</span>
             <span class="opt-desc">
-              Everything in Read-only, plus categorize transactions (single &amp;
-              bulk), add manual transactions, update CSP targets &amp; notes,
-              create rules, and trigger bank sync. You can revoke access anytime
-              in Settings.
+              Everything in Read-only, plus manage accounts (create, rename,
+              close, delete), edit/merge/delete transactions, manage payees,
+              standard &amp; CSP categories, budgets, targets, notes, rules,
+              schedules, tags, and trigger bank sync. You can revoke access
+              anytime in Settings.
             </span>
           </span>
         </label>

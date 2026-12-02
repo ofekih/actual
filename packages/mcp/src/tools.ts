@@ -21,6 +21,10 @@ import {
 import type { CspCategoryGroupInput } from './csp-math';
 import { buildServerIcons } from './icon';
 import { buildServerInstructions } from './instructions';
+import {
+  registerExtraReadTools,
+  registerManagementWriteTools,
+} from './management-tools';
 import { registerMcpPrompts } from './prompts';
 import {
   budgetIdSchema,
@@ -77,7 +81,7 @@ export function createActualMcpServer(
       title: 'NO Finances',
       version: MCP_SERVER_VERSION,
       description:
-        'Personal finance, Conscious Spending Plan (CSP), net worth, and retirement tools for NO Finances.',
+        "Nicole & Ofek Gila's personal finance, Conscious Spending Plan (CSP), net worth, and retirement tools (NO Finances).",
       ...(context.publicBaseUrl ? { websiteUrl: context.publicBaseUrl } : {}),
       icons: buildServerIcons(context.publicBaseUrl),
     },
@@ -1556,12 +1560,14 @@ export function createActualMcpServer(
     },
   );
 
-  // 12–16. Read-only analytics tools (CSP trends, retirement context, uncategorized, recurring, notes)
+  // Read-only analytics & directory tools (CSP trends, retirement, uncategorized, recurring, notes, payees, tags)
   registerAnalyticsTools(server, runner, context);
+  registerExtraReadTools(server, runner, context);
 
-  // 17–23. Opt-in write tools (enabled only when OAuth scope includes `mcp:write` or config enables write)
+  // Opt-in write tools (enabled only when OAuth scope includes `mcp:write` or config enables write)
   if (enableWrite) {
     registerWriteTools(server, runner, context);
+    registerManagementWriteTools(server, runner, context);
   }
 
   // Reusable MCP workflow prompts & interactive MCP App UI resources

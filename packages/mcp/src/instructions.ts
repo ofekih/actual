@@ -1,10 +1,10 @@
 export function buildServerInstructions(enableWrite: boolean): string {
   const modeLine = enableWrite
-    ? 'Write access is ENABLED (`mcp:write`). Always confirm with the user before applying bulk or high-impact changes, and prefer `dry_run: true` first when using `bulk_categorize_transactions`.'
-    : 'This connection is READ-ONLY (`mcp:read`). Write tools are not registered; if the user wants to edit transactions, targets, rules, or run bank sync, let them know they can reconnect and select "Read & Write" on the OAuth authorization page.';
+    ? 'Write access is ENABLED (`mcp:write`). You can manage accounts (create, rename, update CSP type, close/reopen, delete), transactions (add, update, bulk categorize, merge, delete), payees (create, rename, merge, delete), standard & CSP categories/groups, monthly budgets & CSP targets, notes, rules, schedules, tags, and bank sync. Always confirm with the user before applying destructive or bulk changes, and prefer `dry_run: true` first when using `bulk_categorize_transactions`.'
+    : 'This connection is READ-ONLY (`mcp:read`). Write tools are not registered; if the user wants to edit accounts, transactions, payees, categories, targets, rules, schedules, or run bank sync, let them know they can reconnect and select "Read & Write" on the OAuth authorization page.';
 
   return [
-    'You are connected to an Actual Budget instance (NO Finances personal fork) with a dual categorization taxonomy and a Conscious Spending Plan (CSP).',
+    "You are connected to NO Finances — Nicole & Ofek Gila's personal finance server (an Actual Budget fork) with a dual categorization taxonomy and a Conscious Spending Plan (CSP).",
     '',
     'Key domain rules:',
     '- **Dual Taxonomy:** Every transaction can have BOTH a Standard category (`category`) AND a Conscious Spending Plan category (`csp_category`). When asked about high-level budget/CSP performance, prefer `get_csp_month` and `get_csp_trends` over `get_budget_month`.',

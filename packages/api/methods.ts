@@ -601,3 +601,34 @@ export function setCspTarget(
 ): Promise<void> {
   return send('csp/set-target', { category: categoryId, month, amount });
 }
+
+export function createCspCategory(params: {
+  name: string;
+  groupId: string;
+}): Promise<string> {
+  return send('csp-category-create', params);
+}
+
+export function updateCspCategory(category: CSPCategoryEntity): Promise<void> {
+  return send('csp-category-update', category);
+}
+
+export function deleteCspCategory(id: string): Promise<void> {
+  return send('csp-category-delete', { id });
+}
+
+export function createCspCategoryGroup(params: {
+  name: string;
+}): Promise<string> {
+  return send('csp-category-group-create', params);
+}
+
+export function updateCspCategoryGroup(
+  group: CSPCategoryGroupEntity,
+): Promise<void> {
+  return send('csp-category-group-update', group);
+}
+
+export function deleteCspCategoryGroup(id: string): Promise<void> {
+  return send('csp-category-group-delete', { id });
+}

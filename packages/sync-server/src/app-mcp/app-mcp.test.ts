@@ -333,7 +333,7 @@ describe('MCP OAuth 2.1 and discovery endpoints', () => {
       .set('Accept', 'application/json, text/event-stream')
       .send({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} });
     expect(readToolsList.status).toBe(200);
-    expect(readToolsList.body.result.tools).toHaveLength(16);
+    expect(readToolsList.body.result.tools).toHaveLength(18);
 
     // 8. Refresh token rotates token pair and invalidates old refresh token
     const refreshed = await request(app)
@@ -428,14 +428,14 @@ describe('MCP OAuth 2.1 and discovery endpoints', () => {
     expect(tokenRes.status).toBe(200);
     expect(tokenRes.body.scope).toBe('mcp:read mcp:write');
 
-    // Write-scoped token exposes all 23 tools
+    // Write-scoped token exposes all 41 tools
     const toolsRes = await request(app)
       .post('/mcp')
       .set('Authorization', `Bearer ${tokenRes.body.access_token}`)
       .set('Accept', 'application/json, text/event-stream')
       .send({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} });
     expect(toolsRes.status).toBe(200);
-    expect(toolsRes.body.result.tools).toHaveLength(23);
+    expect(toolsRes.body.result.tools).toHaveLength(41);
 
     // Session-authenticated GET /mcp/clients lists the connected client
     const login = await loginWithPassword(testPassword);

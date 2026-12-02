@@ -62,6 +62,13 @@ export const WRITE_NON_IDEMPOTENT_ANNOTATIONS = {
   openWorldHint: false,
 } as const;
 
+export const WRITE_DESTRUCTIVE_ANNOTATIONS = {
+  readOnlyHint: false,
+  destructiveHint: true,
+  idempotentHint: false,
+  openWorldHint: false,
+} as const;
+
 export const budgetIdSchema = z
   .string()
   .optional()

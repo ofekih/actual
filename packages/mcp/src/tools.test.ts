@@ -368,6 +368,156 @@ function createFakeRunner() {
     runBankSync: async (args?: { accountId?: string }) => {
       mutations.push({ op: 'runBankSync', args: [args] });
     },
+    getAccountGroups: async () => [{ id: 'ag-1', name: 'Bank Accounts' }],
+    getTags: async () => [
+      { id: 'tag-1', tag: 'vacation', color: '#6b5ce7', description: 'Trips' },
+    ],
+    getCspCategories: async () => [
+      { id: 'csp-income', name: 'Salary', group: 'cspg-inc' },
+      { id: 'csp-rent', name: 'Housing', group: 'cspg-fixed' },
+      {
+        id: 'csp-ins',
+        name: 'Insurance',
+        group: 'cspg-fixed',
+        moving_average_months: 6,
+      },
+      { id: 'csp-ira', name: 'Roth IRA', group: 'cspg-invest' },
+      { id: 'csp-gf', name: 'Guilt-Free', group: 'cspg-gf' },
+    ],
+    setPreference: async (key: string, value: unknown) => {
+      mutations.push({ op: 'setPreference', args: [key, value] });
+    },
+    createAccount: async (
+      account: Record<string, unknown>,
+      initialBalance?: number,
+    ) => {
+      mutations.push({ op: 'createAccount', args: [account, initialBalance] });
+      return 'acc-new-1';
+    },
+    updateAccount: async (id: string, fields: Record<string, unknown>) => {
+      mutations.push({ op: 'updateAccount', args: [id, fields] });
+    },
+    closeAccount: async (
+      id: string,
+      transferAccountId?: string,
+      transferCategoryId?: string,
+    ) => {
+      mutations.push({
+        op: 'closeAccount',
+        args: [id, transferAccountId, transferCategoryId],
+      });
+    },
+    reopenAccount: async (id: string) => {
+      mutations.push({ op: 'reopenAccount', args: [id] });
+    },
+    deleteAccount: async (id: string) => {
+      mutations.push({ op: 'deleteAccount', args: [id] });
+    },
+    deleteTransaction: async (id: string) => {
+      mutations.push({ op: 'deleteTransaction', args: [id] });
+    },
+    mergeTransactions: async (ids: [string, string]) => {
+      mutations.push({ op: 'mergeTransactions', args: [ids] });
+      return ids[0];
+    },
+    updatePayee: async (id: string, fields: Record<string, unknown>) => {
+      mutations.push({ op: 'updatePayee', args: [id, fields] });
+    },
+    mergePayees: async (targetId: string, mergeIds: string[]) => {
+      mutations.push({ op: 'mergePayees', args: [targetId, mergeIds] });
+    },
+    deletePayee: async (id: string) => {
+      mutations.push({ op: 'deletePayee', args: [id] });
+    },
+    setBudgetAmount: async (month: string, catId: string, amount: number) => {
+      mutations.push({ op: 'setBudgetAmount', args: [month, catId, amount] });
+    },
+    setBudgetCarryover: async (
+      month: string,
+      catId: string,
+      carryover: boolean,
+    ) => {
+      mutations.push({
+        op: 'setBudgetCarryover',
+        args: [month, catId, carryover],
+      });
+    },
+    createCategory: async (cat: Record<string, unknown>) => {
+      mutations.push({ op: 'createCategory', args: [cat] });
+      return 'cat-new-1';
+    },
+    updateCategory: async (id: string, fields: Record<string, unknown>) => {
+      mutations.push({ op: 'updateCategory', args: [id, fields] });
+    },
+    deleteCategory: async (id: string, transferCategoryId?: string) => {
+      mutations.push({
+        op: 'deleteCategory',
+        args: [id, transferCategoryId],
+      });
+    },
+    createCategoryGroup: async (group: Record<string, unknown>) => {
+      mutations.push({ op: 'createCategoryGroup', args: [group] });
+      return 'cg-new-1';
+    },
+    updateCategoryGroup: async (
+      id: string,
+      fields: Record<string, unknown>,
+    ) => {
+      mutations.push({ op: 'updateCategoryGroup', args: [id, fields] });
+    },
+    deleteCategoryGroup: async (id: string, transferCategoryId?: string) => {
+      mutations.push({
+        op: 'deleteCategoryGroup',
+        args: [id, transferCategoryId],
+      });
+    },
+    createCspCategory: async (params: { name: string; groupId: string }) => {
+      mutations.push({ op: 'createCspCategory', args: [params] });
+      return 'csp-new-1';
+    },
+    updateCspCategory: async (cat: Record<string, unknown>) => {
+      mutations.push({ op: 'updateCspCategory', args: [cat] });
+    },
+    deleteCspCategory: async (id: string) => {
+      mutations.push({ op: 'deleteCspCategory', args: [id] });
+    },
+    createCspCategoryGroup: async (params: { name: string }) => {
+      mutations.push({ op: 'createCspCategoryGroup', args: [params] });
+      return 'cspg-new-1';
+    },
+    updateCspCategoryGroup: async (group: Record<string, unknown>) => {
+      mutations.push({ op: 'updateCspCategoryGroup', args: [group] });
+    },
+    deleteCspCategoryGroup: async (id: string) => {
+      mutations.push({ op: 'deleteCspCategoryGroup', args: [id] });
+    },
+    updateRule: async (rule: Record<string, unknown>) => {
+      mutations.push({ op: 'updateRule', args: [rule] });
+      return rule;
+    },
+    deleteRule: async (id: string) => {
+      mutations.push({ op: 'deleteRule', args: [id] });
+    },
+    createSchedule: async (schedule: Record<string, unknown>) => {
+      mutations.push({ op: 'createSchedule', args: [schedule] });
+      return 'sched-new-1';
+    },
+    updateSchedule: async (id: string, fields: Record<string, unknown>) => {
+      mutations.push({ op: 'updateSchedule', args: [id, fields] });
+    },
+    deleteSchedule: async (id: string) => {
+      mutations.push({ op: 'deleteSchedule', args: [id] });
+    },
+    createTag: async (tag: Record<string, unknown>) => {
+      mutations.push({ op: 'createTag', args: [tag] });
+      return 'tag-new-1';
+    },
+    updateTag: async (id: string, fields: Record<string, unknown>) => {
+      mutations.push({ op: 'updateTag', args: [id, fields] });
+    },
+    deleteTag: async (id: string) => {
+      mutations.push({ op: 'deleteTag', args: [id] });
+    },
     aqlQuery: async (query: { serialize: () => Record<string, unknown> }) => {
       const state = query.serialize();
       if (state.table === 'notes') {
@@ -472,7 +622,7 @@ describe('MCP tools', () => {
     return { client, server, mutations, mutatesFlags };
   }
 
-  it('registers all 16 read-only tools, 4 prompts, and 2 MCP App UI resources when enableWrite=false', async () => {
+  it('registers all 18 read-only tools, 4 prompts, and 2 MCP App UI resources when enableWrite=false', async () => {
     const { client, server } = await createConnectedClient(false);
     const { tools } = await client.listTools();
 
@@ -488,8 +638,10 @@ describe('MCP tools', () => {
       'get_spending_summary',
       'list_accounts',
       'list_categories',
+      'list_payees',
       'list_rules',
       'list_schedules',
+      'list_tags',
       'list_uncategorized_transactions',
       'run_aql_query',
       'search_transactions',
@@ -691,12 +843,13 @@ describe('MCP tools', () => {
     await server.close();
   });
 
-  it('registers all 23 tools when enableWrite=true and executes write tools with mutates=true', async () => {
+  it('registers all 41 tools when enableWrite=true and executes write tools with mutates=true', async () => {
     const { client, server, mutations, mutatesFlags } =
       await createConnectedClient(true);
     const { tools } = await client.listTools();
-    expect(tools).toHaveLength(23);
+    expect(tools).toHaveLength(41);
     expect(client.getInstructions()).toContain('Write access is ENABLED');
+    expect(client.getInstructions()).toContain('Nicole & Ofek Gila');
 
     // 1. bulk_categorize_transactions dry_run does not mutate
     const dryRes = await client.callTool({
@@ -817,6 +970,246 @@ describe('MCP tools', () => {
     expect(mutations.at(-1)).toEqual({
       op: 'runBankSync',
       args: [{ accountId: 'acc-checking' }],
+    });
+
+    await client.close();
+    await server.close();
+  });
+
+  it('executes extra read tools and full management write tools', async () => {
+    const { client, server, mutations } = await createConnectedClient(true);
+
+    // list_payees + list_tags
+    const payeesRes = await client.callTool({
+      name: 'list_payees',
+      arguments: { query: 'ama' },
+    });
+    const payeesJson = JSON.parse(
+      (payeesRes.content as Array<{ text: string }>)[0].text,
+    );
+    expect(payeesJson.payees).toEqual([
+      { id: 'payee-amazon', name: 'Amazon', transfer_acct: null },
+    ]);
+
+    const tagsRes = await client.callTool({ name: 'list_tags', arguments: {} });
+    const tagsJson = JSON.parse(
+      (tagsRes.content as Array<{ text: string }>)[0].text,
+    );
+    expect(tagsJson.count).toBe(1);
+    expect(tagsJson.tags[0].tag).toBe('vacation');
+
+    // create_account + update_account (rename + csp_account_type)
+    const createAccRes = await client.callTool({
+      name: 'create_account',
+      arguments: {
+        name: 'High Yield Savings',
+        initial_balance: 15000,
+        csp_account_type: 'savings',
+      },
+    });
+    expect(createAccRes.isError).not.toBe(true);
+    expect(mutations.some(m => m.op === 'createAccount')).toBe(true);
+    expect(mutations.at(-1)?.op).toBe('setPreference');
+
+    const renameAccRes = await client.callTool({
+      name: 'update_account',
+      arguments: {
+        account: 'Checking',
+        new_name: 'Joint Checking',
+        account_group: 'Bank Accounts',
+        csp_account_type: 'assets',
+      },
+    });
+    expect(renameAccRes.isError).not.toBe(true);
+    expect(mutations).toContainEqual({
+      op: 'updateAccount',
+      args: [
+        'acc-checking',
+        { name: 'Joint Checking', account_group_id: 'ag-1' },
+      ],
+    });
+    expect(mutations.at(-1)?.op).toBe('setPreference');
+
+    // close_or_reopen_account + delete_account
+    const closeRes = await client.callTool({
+      name: 'close_or_reopen_account',
+      arguments: { account: 'Checking', action: 'close' },
+    });
+    expect(closeRes.isError).not.toBe(true);
+    expect(mutations.at(-1)?.op).toBe('closeAccount');
+
+    const reopenRes = await client.callTool({
+      name: 'close_or_reopen_account',
+      arguments: { account: 'Checking', action: 'reopen' },
+    });
+    expect(reopenRes.isError).not.toBe(true);
+    expect(mutations.at(-1)).toEqual({
+      op: 'reopenAccount',
+      args: ['acc-checking'],
+    });
+
+    const delAccRes = await client.callTool({
+      name: 'delete_account',
+      arguments: { account: 'Checking' },
+    });
+    expect(delAccRes.isError).not.toBe(true);
+    expect(mutations.at(-1)).toEqual({
+      op: 'deleteAccount',
+      args: ['acc-checking'],
+    });
+
+    // delete_transaction + merge_transactions
+    const delTxRes = await client.callTool({
+      name: 'delete_transaction',
+      arguments: { transaction_id: 'tx-1' },
+    });
+    expect(delTxRes.isError).not.toBe(true);
+    expect(mutations.at(-1)).toEqual({
+      op: 'deleteTransaction',
+      args: ['tx-1'],
+    });
+
+    const mergeTxRes = await client.callTool({
+      name: 'merge_transactions',
+      arguments: { transaction_ids: ['tx-1', 'tx-2'] },
+    });
+    expect(mergeTxRes.isError).not.toBe(true);
+    expect(mutations.at(-1)).toEqual({
+      op: 'mergeTransactions',
+      args: [['tx-1', 'tx-2']],
+    });
+
+    // save_payee + merge_payees + delete_payee
+    const renamePayeeRes = await client.callTool({
+      name: 'save_payee',
+      arguments: { payee: 'Amazon', name: 'Amazon.com' },
+    });
+    expect(renamePayeeRes.isError).not.toBe(true);
+    expect(mutations.at(-1)).toEqual({
+      op: 'updatePayee',
+      args: ['payee-amazon', { name: 'Amazon.com' }],
+    });
+
+    const mergePayeesRes = await client.callTool({
+      name: 'merge_payees',
+      arguments: { target_payee: 'Amazon', merge_payees: ['Local Coffee'] },
+    });
+    expect(mergePayeesRes.isError).not.toBe(true);
+    expect(mutations.at(-1)).toEqual({
+      op: 'mergePayees',
+      args: ['payee-amazon', ['payee-coffee']],
+    });
+
+    const delPayeeRes = await client.callTool({
+      name: 'delete_payee',
+      arguments: { payee: 'Local Coffee' },
+    });
+    expect(delPayeeRes.isError).not.toBe(true);
+    expect(mutations.at(-1)).toEqual({
+      op: 'deletePayee',
+      args: ['payee-coffee'],
+    });
+
+    // set_budget_amount
+    const budgetAmtRes = await client.callTool({
+      name: 'set_budget_amount',
+      arguments: {
+        category: 'Shopping',
+        month: '2026-04',
+        amount: 450,
+        carryover: true,
+      },
+    });
+    expect(budgetAmtRes.isError).not.toBe(true);
+    expect(mutations).toContainEqual({
+      op: 'setBudgetAmount',
+      args: ['2026-04', 'cat-shopping', 45000],
+    });
+    expect(mutations.at(-1)).toEqual({
+      op: 'setBudgetCarryover',
+      args: ['2026-04', 'cat-shopping', true],
+    });
+
+    // save_category + save_csp_category + delete_category
+    const saveCatRes = await client.callTool({
+      name: 'save_category',
+      arguments: {
+        entity: 'category',
+        target: 'Shopping',
+        name: 'General Shopping',
+      },
+    });
+    expect(saveCatRes.isError).not.toBe(true);
+    expect(mutations.at(-1)).toEqual({
+      op: 'updateCategory',
+      args: ['cat-shopping', { name: 'General Shopping' }],
+    });
+
+    const saveCspCatRes = await client.callTool({
+      name: 'save_csp_category',
+      arguments: {
+        entity: 'category',
+        target: 'Insurance',
+        name: 'Auto & Home Insurance',
+        amortized_over_months: 12,
+      },
+    });
+    expect(saveCspCatRes.isError).not.toBe(true);
+    expect(mutations.at(-1)).toEqual({
+      op: 'updateCspCategory',
+      args: [
+        {
+          id: 'csp-ins',
+          name: 'Auto & Home Insurance',
+          group: 'cspg-fixed',
+          moving_average_months: 12,
+        },
+      ],
+    });
+
+    const delCspCatRes = await client.callTool({
+      name: 'delete_category',
+      arguments: { taxonomy: 'csp', entity: 'category', target: 'Insurance' },
+    });
+    expect(delCspCatRes.isError).not.toBe(true);
+    expect(mutations.at(-1)).toEqual({
+      op: 'deleteCspCategory',
+      args: ['csp-ins'],
+    });
+
+    // update_or_delete_rule
+    const delRuleRes = await client.callTool({
+      name: 'update_or_delete_rule',
+      arguments: { action: 'delete', rule_id: 'rule-1' },
+    });
+    expect(delRuleRes.isError).not.toBe(true);
+    expect(mutations.at(-1)).toEqual({ op: 'deleteRule', args: ['rule-1'] });
+
+    // manage_schedule
+    const createSchedRes = await client.callTool({
+      name: 'manage_schedule',
+      arguments: {
+        action: 'create',
+        name: 'Internet Bill',
+        account: 'Checking',
+        payee: 'ISP',
+        amount: -80,
+        date: { frequency: 'monthly', start: '2026-04-15' },
+        posts_transaction: true,
+      },
+    });
+    expect(createSchedRes.isError).not.toBe(true);
+    expect(mutations.at(-1)?.op).toBe('createSchedule');
+
+    // manage_tag
+    const updateTagRes = await client.callTool({
+      name: 'manage_tag',
+      arguments: { action: 'update', tag: 'vacation', color: '#3ab58d' },
+    });
+    expect(updateTagRes.isError).not.toBe(true);
+    expect(mutations.at(-1)).toEqual({
+      op: 'updateTag',
+      args: ['tag-1', { color: '#3ab58d' }],
     });
 
     await client.close();

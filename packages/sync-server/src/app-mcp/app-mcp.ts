@@ -205,7 +205,7 @@ function sendServerCard(req: Request, res: Response): void {
     name: 'io.github.ofekih/no-finances',
     title: 'NO Finances',
     description:
-      'Personal finance, Conscious Spending Plan (CSP), net worth, and retirement tools for NO Finances.',
+      "Nicole & Ofek Gila's personal finance, CSP, net worth, and retirement tools (NO Finances).",
     version: MCP_SERVER_VERSION,
     websiteUrl: baseUrl,
     icons: buildServerIcons(baseUrl),
