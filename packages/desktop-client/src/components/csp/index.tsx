@@ -1084,7 +1084,12 @@ const CspCategoryMonth = memo(function CspCategoryMonth({
         {hasAmortBreakdown ? (
           <Tooltip
             placement="bottom end"
-            style={{ padding: 12, minWidth: 260, maxWidth: 330 }}
+            style={{
+              ...styles.tooltip,
+              padding: 12,
+              minWidth: 260,
+              maxWidth: 330,
+            }}
             content={
               <View style={{ gap: 8 }}>
                 <View
