@@ -32,7 +32,10 @@ import { CategoriesOverrideProvider } from '#components/budget/CategoriesOverrid
 import { EnvelopeBudgetProvider } from '#components/budget/envelope/EnvelopeBudgetContext';
 import { TrackingBudgetProvider } from '#components/budget/tracking/TrackingBudgetContext';
 import { prewarmAllMonths, prewarmMonth } from '#components/budget/util';
-import { useCspAudits } from '#components/csp/CspAuditsContext';
+import {
+  CspAuditsContext,
+  useCspAudits,
+} from '#components/csp/CspAuditsContext';
 import {
   CspActualsContext,
   CspAmountCell,
@@ -42,6 +45,7 @@ import {
   getCspTargetAmount,
   useCspActualsForMonth,
   useCspCategoryAmounts,
+  useCspCategoryAudits,
   useCspCategoryGroups,
   useCspGroupAmounts,
   useCspTargetsForMonth,
@@ -63,7 +67,9 @@ import { MobileBudgetComponentsProvider } from '#components/mobile/budget/Mobile
 import { MobilePageHeader, Page } from '#components/Page';
 import { SyncRefresh } from '#components/SyncRefresh';
 import { useAccounts } from '#hooks/useAccounts';
+import { useCspCategories } from '#hooks/useCspCategories';
 import { useLocalPref } from '#hooks/useLocalPref';
+import { useNavigate } from '#hooks/useNavigate';
 import { SheetNameProvider } from '#hooks/useSheetName';
 import { useSpreadsheet } from '#hooks/useSpreadsheet';
 import { useSyncedPref } from '#hooks/useSyncedPref';
@@ -71,6 +77,7 @@ import { pushModal } from '#modals/modalsSlice';
 import { useDispatch } from '#redux';
 
 const CspNetWorthContext = createContext<number>(0);
+const CspGuiltFreeLeftContext = createContext<number | null>(null);
 
 type CspMobileCategoryListItemProps = {
   value: CategoryEntity;
@@ -147,6 +154,7 @@ function CspMobileCategoryListItem({
             }}
           >
             <CspAmountCell
+              stacked
               amount={targetAmount}
               percentage={targetPercentage}
               dimIfZero={targetAmount === 0}
@@ -162,6 +170,7 @@ function CspMobileCategoryListItem({
             }}
           >
             <CspAmountCell
+              stacked
               amount={spentAmount}
               percentage={spentPercentage}
               targetAmount={targetAmount}
@@ -263,6 +272,7 @@ function CspExpenseGroupListItem({
           >
             <View style={{ width: columnWidth, alignItems: 'flex-end' }}>
               <CspAmountCell
+                stacked
                 amount={totalTarget}
                 percentage={targetPercentage}
                 dimIfZero={totalTarget === 0}
@@ -270,6 +280,7 @@ function CspExpenseGroupListItem({
             </View>
             <View style={{ width: columnWidth, alignItems: 'flex-end' }}>
               <CspAmountCell
+                stacked
                 amount={totalSpent}
                 percentage={spentPercentage}
                 targetAmount={totalTarget}
@@ -386,6 +397,7 @@ function CspIncomeGroup({
           >
             <View style={{ width: columnWidth, alignItems: 'flex-end' }}>
               <CspAmountCell
+                stacked
                 amount={totalTarget}
                 percentage={targetPercentage}
                 dimIfZero={totalTarget === 0}
@@ -394,6 +406,7 @@ function CspIncomeGroup({
             </View>
             <View style={{ width: columnWidth, alignItems: 'flex-end' }}>
               <CspAmountCell
+                stacked
                 amount={totalSpent}
                 percentage={spentPercentage}
                 targetAmount={totalTarget}
@@ -430,90 +443,122 @@ function CspBudgetTableHeader({
   const sidebarColumnWidth = getColumnWidth({ show3Columns, isSidebar: true });
   const columnWidth = getColumnWidth({ show3Columns });
 
-  // Get total net worth
+  // Get total net worth and guilt-free remaining
   const netWorth = useContext(CspNetWorthContext);
+  const guiltFreeLeft = useContext(CspGuiltFreeLeftContext);
 
   return (
-    <View
-      data-testid="budget-table-header"
-      style={{
-        flexDirection: 'row',
-        justifyContent: 'space-between',
-        alignItems: 'center',
-        flexShrink: 0,
-        height: 50,
-        paddingLeft: 10,
-        paddingRight: 15,
-        backgroundColor: monthUtils.isCurrentMonth(month)
-          ? theme.budgetHeaderCurrentMonth
-          : theme.budgetHeaderOtherMonth,
-        borderBottomWidth: 1,
-        borderColor: theme.tableBorder,
-      }}
-    >
+    <View style={{ flexShrink: 0 }}>
       <View
+        data-testid="budget-table-header"
         style={{
-          width: sidebarColumnWidth,
           flexDirection: 'row',
-          justifyContent: 'flex-start',
+          justifyContent: 'space-between',
           alignItems: 'center',
+          flexShrink: 0,
+          height: 50,
+          paddingLeft: 10,
+          paddingRight: 15,
+          backgroundColor: monthUtils.isCurrentMonth(month)
+            ? theme.budgetHeaderCurrentMonth
+            : theme.budgetHeaderOtherMonth,
+          borderBottomWidth: 1,
+          borderColor: theme.tableBorder,
         }}
       >
-        <Button variant="bare" onPress={onShowBudgetSummary}>
-          <View style={{ alignItems: 'flex-start' }}>
-            <Label
-              title={t('Net Worth')}
+        <View
+          style={{
+            width: sidebarColumnWidth,
+            flexDirection: 'row',
+            justifyContent: 'flex-start',
+            alignItems: 'center',
+          }}
+        >
+          <Button variant="bare" onPress={onShowBudgetSummary}>
+            <View style={{ alignItems: 'flex-start' }}>
+              <Label
+                title={t('Net Worth')}
+                style={{
+                  color: theme.formInputText,
+                  textAlign: 'left',
+                  cursor: 'pointer',
+                }}
+              />
+              <Text
+                style={{
+                  ...styles.tnum,
+                  fontSize: 12,
+                  fontWeight: '700',
+                  color:
+                    netWorth >= 0
+                      ? theme.toBudgetPositive
+                      : theme.toBudgetNegative,
+                }}
+              >
+                {integerToCurrency(netWorth)}
+              </Text>
+            </View>
+            <SvgCheveronRight
               style={{
-                color: theme.formInputText,
-                textAlign: 'left',
-                cursor: 'pointer',
+                flexShrink: 0,
+                color: theme.mobileHeaderTextSubdued,
+                marginLeft: 5,
               }}
+              width={14}
+              height={14}
             />
-            <Text
-              style={{
-                ...styles.tnum,
-                fontSize: 12,
-                fontWeight: '700',
-                color:
-                  netWorth >= 0
-                    ? theme.toBudgetPositive
-                    : theme.toBudgetNegative,
-              }}
-            >
-              {integerToCurrency(netWorth)}
-            </Text>
+          </Button>
+        </View>
+        <View
+          style={{
+            flexDirection: 'row',
+            justifyContent: 'flex-end',
+            alignItems: 'center',
+          }}
+        >
+          <View style={{ width: columnWidth, alignItems: 'flex-end' }}>
+            <Label
+              title={t('Planned')}
+              style={{ color: theme.formInputText, paddingRight: 4 }}
+            />
           </View>
-          <SvgCheveronRight
+          <View style={{ width: columnWidth, alignItems: 'flex-end' }}>
+            <Label
+              title={t('Actual')}
+              style={{ color: theme.formInputText, paddingRight: 4 }}
+            />
+          </View>
+        </View>
+      </View>
+      {guiltFreeLeft !== null && (
+        <View
+          data-testid="mobile-csp-guilt-free-strip"
+          style={{
+            flexDirection: 'row',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            padding: '6px 15px',
+            backgroundColor: theme.budgetCurrentMonth,
+            borderBottomWidth: 1,
+            borderColor: theme.tableBorder,
+          }}
+        >
+          <Text style={{ fontSize: 12, color: theme.pageTextSubdued }}>
+            {t('Guilt-Free left')}
+          </Text>
+          <Text
             style={{
-              flexShrink: 0,
-              color: theme.mobileHeaderTextSubdued,
-              marginLeft: 5,
+              ...styles.tnum,
+              fontSize: 12,
+              fontWeight: 600,
+              color:
+                guiltFreeLeft < 0 ? theme.errorText : theme.toBudgetPositive,
             }}
-            width={14}
-            height={14}
-          />
-        </Button>
-      </View>
-      <View
-        style={{
-          flexDirection: 'row',
-          justifyContent: 'flex-end',
-          alignItems: 'center',
-        }}
-      >
-        <View style={{ width: columnWidth, alignItems: 'flex-end' }}>
-          <Label
-            title={t('Planned')}
-            style={{ color: theme.formInputText, paddingRight: 4 }}
-          />
+          >
+            {integerToCurrency(guiltFreeLeft)}
+          </Text>
         </View>
-        <View style={{ width: columnWidth, alignItems: 'flex-end' }}>
-          <Label
-            title={t('Actual')}
-            style={{ color: theme.formInputText, paddingRight: 4 }}
-          />
-        </View>
-      </View>
+      )}
     </View>
   );
 }
@@ -522,6 +567,7 @@ export function MobileCspPage() {
   const currentMonth = monthUtils.currentMonth();
   const spreadsheet = useSpreadsheet();
   const dispatch = useDispatch();
+  const navigate = useNavigate();
 
   const [startMonthPref, setStartMonthPref] = useLocalPref('budget.startMonth');
   const startMonth = startMonthPref || currentMonth;
@@ -533,10 +579,16 @@ export function MobileCspPage() {
   const [initialized, setInitialized] = useState(false);
 
   const categoryGroups = useCspCategoryGroups();
+  const { data: cspCategoriesData } = useCspCategories();
 
-  // Fetch actuals for the current view month
+  // Fetch actuals & forward-amortized audits for the current view month
   const { data: actuals = {}, refetch: refetchActuals } =
     useCspActualsForMonth(startMonth);
+  const { data: audits = {}, refetch: refetchAudits } = useCspCategoryAudits(
+    startMonth,
+    cspCategoriesData?.list ?? [],
+    bounds.start,
+  );
 
   const init = useEffectEvent(() => {
     async function run() {
@@ -633,11 +685,53 @@ export function MobileCspPage() {
   };
 
   const onRefresh = async () => {
-    await refetchActuals();
+    await Promise.all([refetchActuals(), refetchAudits()]);
   };
 
-  // Calculate Net Income dynamically for percentages
-  const audits = useCspAudits();
+  const onDrillCategory = (categoryId: string) => {
+    const cat = cspCategoriesData?.list.find(c => c.id === categoryId);
+    const movingAverageMonths = cat?.moving_average_months;
+    const dateConditions =
+      movingAverageMonths && movingAverageMonths > 1
+        ? [
+            {
+              field: 'date',
+              op: 'gte',
+              value: monthUtils.firstDayOfMonth(
+                monthUtils.subMonths(startMonth, movingAverageMonths),
+              ),
+              type: 'date',
+            },
+            {
+              field: 'date',
+              op: 'lte',
+              value: monthUtils.lastDayOfMonth(startMonth),
+              type: 'date',
+            },
+          ]
+        : [
+            {
+              field: 'date',
+              op: 'is',
+              value: startMonth,
+              options: { month: true },
+              type: 'date',
+            },
+          ];
+
+    void navigate('/accounts', {
+      state: {
+        goBack: true,
+        filterConditions: [
+          { field: 'csp_category', op: 'is', value: categoryId, type: 'id' },
+          { field: 'account', op: 'onBudget', value: '' },
+          ...dateConditions,
+        ],
+      },
+    });
+  };
+
+  // Calculate Net Income & Guilt-Free Left dynamically for the selected month
   const incomeGroup = categoryGroups.find(g =>
     g.name.toLowerCase().includes('income'),
   );
@@ -661,7 +755,26 @@ export function MobileCspPage() {
     spent: netIncomeSpent,
   };
 
-  // Calculate Net Worth totals for the header/modal
+  const guiltFreeGroup = categoryGroups.find(g =>
+    g.name.toLowerCase().includes('guilt-free'),
+  );
+  const guiltFreePlanned = guiltFreeGroup
+    ? (guiltFreeGroup.categories ?? []).reduce(
+        (sum, cat) => sum + getCspTargetAmount(cat, categoryGroups, targets),
+        0,
+      )
+    : 0;
+  const guiltFreeSpent = guiltFreeGroup
+    ? (guiltFreeGroup.categories ?? []).reduce(
+        (sum, cat) =>
+          sum + getCspSpentAmount(cat, actuals, audits, categoryGroups),
+        0,
+      )
+    : 0;
+  const guiltFreeLeft =
+    guiltFreePlanned > 0 ? guiltFreePlanned - guiltFreeSpent : null;
+
+  // Calculate month-scoped Net Worth totals for the header/modal
   const [accountTypesRaw] = useSyncedPref('csp-account-types');
   const accountTypes = useMemo(() => {
     return accountTypesRaw ? JSON.parse(accountTypesRaw) : {};
@@ -669,12 +782,15 @@ export function MobileCspPage() {
 
   const { data: accounts = [] } = useAccounts();
   const { data: balances = {} } = useQuery({
-    queryKey: ['csp-balances'],
+    queryKey: ['csp-balances', startMonth],
     queryFn: async () => {
       const { data } = await send(
         'query',
         q('transactions')
-          .filter({ tombstone: false })
+          .filter({
+            tombstone: false,
+            date: { $lte: monthUtils.getMonthEnd(startMonth) },
+          })
           .groupBy('account')
           .select(['account', { sum: { $sum: '$amount' } }])
           .serialize(),
@@ -731,58 +847,62 @@ export function MobileCspPage() {
       <CategoriesOverrideProvider value={categoryGroups}>
         <CspTargetsContext.Provider value={targets}>
           <CspActualsContext.Provider value={actuals}>
-            <CspNetIncomeContext.Provider value={netIncome}>
-              <CspNetWorthContext.Provider value={netWorth}>
-                <SheetNameProvider name={monthUtils.sheetForMonth(startMonth)}>
-                  <BudgetProvider
-                    summaryCollapsed={false}
-                    onBudgetAction={() => {
-                      /* noop */
-                    }}
-                    onToggleSummaryCollapse={() => {
-                      /* noop */
-                    }}
-                  >
-                    <Page
-                      padding={0}
-                      header={
-                        <MobilePageHeader
-                          title={
-                            <MonthSelector
-                              month={startMonth}
-                              monthBounds={bounds}
-                              onOpenMonthMenu={onOpenBudgetMonthMenu}
-                              onPrevMonth={onPrevMonth}
-                              onNextMonth={onNextMonth}
+            <CspAuditsContext.Provider value={audits}>
+              <CspNetIncomeContext.Provider value={netIncome}>
+                <CspNetWorthContext.Provider value={netWorth}>
+                  <CspGuiltFreeLeftContext.Provider value={guiltFreeLeft}>
+                    <SheetNameProvider
+                      name={monthUtils.sheetForMonth(startMonth)}
+                    >
+                      <BudgetProvider
+                        summaryCollapsed={false}
+                        onBudgetAction={() => {
+                          /* noop */
+                        }}
+                        onToggleSummaryCollapse={() => {
+                          /* noop */
+                        }}
+                      >
+                        <Page
+                          padding={0}
+                          header={
+                            <MobilePageHeader
+                              title={
+                                <MonthSelector
+                                  month={startMonth}
+                                  monthBounds={bounds}
+                                  onOpenMonthMenu={onOpenBudgetMonthMenu}
+                                  onPrevMonth={onPrevMonth}
+                                  onNextMonth={onNextMonth}
+                                />
+                              }
                             />
                           }
-                        />
-                      }
-                    >
-                      <SyncRefresh onSync={onRefresh}>
-                        {({ onRefresh: onRefreshSync }) => (
-                          <BudgetTable
-                            categoryGroups={categoryGroups}
-                            month={startMonth}
-                            onShowBudgetSummary={onShowBudgetSummary}
-                            onBudgetAction={() => {
-                              /* noop */
-                            }}
-                            onRefresh={onRefreshSync}
-                            onEditCategoryGroup={() => {
-                              /* noop */
-                            }}
-                            onEditCategory={() => {
-                              /* noop */
-                            }}
-                          />
-                        )}
-                      </SyncRefresh>
-                    </Page>
-                  </BudgetProvider>
-                </SheetNameProvider>
-              </CspNetWorthContext.Provider>
-            </CspNetIncomeContext.Provider>
+                        >
+                          <SyncRefresh onSync={onRefresh}>
+                            {({ onRefresh: onRefreshSync }) => (
+                              <BudgetTable
+                                categoryGroups={categoryGroups}
+                                month={startMonth}
+                                onShowBudgetSummary={onShowBudgetSummary}
+                                onBudgetAction={() => {
+                                  /* noop */
+                                }}
+                                onRefresh={onRefreshSync}
+                                onEditCategoryGroup={() => {
+                                  /* noop */
+                                }}
+                                onEditCategory={onDrillCategory}
+                              />
+                            )}
+                          </SyncRefresh>
+                        </Page>
+                      </BudgetProvider>
+                    </SheetNameProvider>
+                  </CspGuiltFreeLeftContext.Provider>
+                </CspNetWorthContext.Provider>
+              </CspNetIncomeContext.Provider>
+            </CspAuditsContext.Provider>
           </CspActualsContext.Provider>
         </CspTargetsContext.Provider>
       </CategoriesOverrideProvider>
