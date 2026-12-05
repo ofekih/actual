@@ -300,6 +300,7 @@ export function createBaseGraphSpreadsheet(
   mode: 'budgeted' | 'spent' = 'spent',
   groupAccounts: boolean = false,
   showTransfers: boolean = false,
+  cspMode: boolean = false,
 ) {
   return async (
     _spreadsheet: ReturnType<typeof useSpreadsheet>,
@@ -314,6 +315,7 @@ export function createBaseGraphSpreadsheet(
       mode,
       groupAccounts,
       showTransfers,
+      cspMode,
     );
 
     setData(baseGraph);
@@ -329,19 +331,20 @@ async function createBaseGraph(
   mode: 'budgeted' | 'spent' = 'spent',
   groupAccounts: boolean = false,
   showTransfers: boolean = false,
+  cspMode: boolean = false,
 ): Promise<Graph> {
   let data: CategoryEntry[] = [];
   let aggregated: AggregatedBudget | undefined;
   let transferData: TransferPair[] | undefined;
 
-  if (mode === 'budgeted') {
+  if (mode === 'budgeted' && !cspMode) {
     ({ data, aggregated } = await createBudgetSpreadsheet(
       start,
       end,
       conditions,
       conditionsOp,
     )());
-  } else if (mode === 'spent') {
+  } else if (mode === 'spent' || cspMode) {
     const res = await createTransactionsSpreadsheet(
       start,
       end,
@@ -350,6 +353,7 @@ async function createBaseGraph(
       conditionsOp,
       groupAccounts,
       showTransfers,
+      cspMode,
     )();
     data = res.data;
     transferData = res.transferData;
@@ -508,6 +512,7 @@ export function createTransactionsSpreadsheet(
   conditionsOp: 'and' | 'or' = 'and',
   groupAccounts: boolean,
   showTransfers: boolean,
+  cspMode: boolean = false,
 ) {
   return async () => {
     // gather filters user has set
@@ -523,6 +528,7 @@ export function createTransactionsSpreadsheet(
       start,
       end,
       groupAccounts,
+      cspMode,
     );
 
     let transferData: TransferPair[] = [];
@@ -659,11 +665,19 @@ async function fetchCategoryData(
   start: string,
   end: string,
   groupAccounts: boolean,
+  cspMode: boolean = false,
 ): Promise<CategoryEntry[]> {
   const nested = await Promise.all(
     categoryGroups.map(async (categoryGroup: CategoryGroupEntity) => {
       const entries = await Promise.all(
         (categoryGroup.categories || []).map(async category => {
+          const categoryFilter = cspMode
+            ? { csp_category: category.id, 'account.offbudget': false }
+            : { category: category.id };
+          const categoryGroupBy = cspMode
+            ? { $id: '$csp_category' }
+            : { $id: '$category' };
+
           const results = await aqlQuery(
             q('transactions')
               .filter({ [conditionsOpKey]: filters })
@@ -673,9 +687,9 @@ async function fetchCategoryData(
                   { date: { $lte: monthUtils.lastDayOfMonth(end) } },
                 ],
               })
-              .filter({ category: category.id })
+              .filter(categoryFilter)
               .groupBy([
-                { $id: '$category' },
+                categoryGroupBy,
                 { $id: '$account' },
                 { $id: '$payee' },
               ])

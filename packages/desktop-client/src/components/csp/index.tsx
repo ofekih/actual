@@ -9,7 +9,7 @@ import React, {
   useState,
 } from 'react';
 import type { ReactNode } from 'react';
-import { Trans } from 'react-i18next';
+import { Trans, useTranslation } from 'react-i18next';
 
 import { Block } from '@actual-app/components/block';
 import { Button } from '@actual-app/components/button';
@@ -23,6 +23,7 @@ import { Popover } from '@actual-app/components/popover';
 import { styles } from '@actual-app/components/styles';
 import { Text } from '@actual-app/components/text';
 import { theme } from '@actual-app/components/theme';
+import { Tooltip } from '@actual-app/components/tooltip';
 import { View } from '@actual-app/components/view';
 import { send } from '@actual-app/core/platform/client/connection';
 import * as monthUtils from '@actual-app/core/shared/months';
@@ -79,7 +80,7 @@ import { useSpreadsheet } from '#hooks/useSpreadsheet';
 import { useSyncedPref } from '#hooks/useSyncedPref';
 
 import { CspAuditsContext } from './CspAuditsContext';
-import type { CspAudit } from './CspAuditsContext';
+import type { CspAmortizationContribution, CspAudit } from './CspAuditsContext';
 import { CspComponentsProvider } from './CspComponentsContext';
 
 // ---------------------------------------------------------------------------
@@ -164,14 +165,19 @@ export const getCspSpentAmount = (
   return Math.abs(actuals[cat.id] ?? 0);
 };
 
-export function calculateForwardAmortization(
+export function calculateForwardAmortizationDetails(
   monthlySums: Record<string, number>,
   periodMonths: number,
-): Record<string, number> {
+): {
+  monthlyAllocation: Record<string, number>;
+  contributionsByMonth: Record<string, CspAmortizationContribution[]>;
+} {
   const sortedMonths = Object.keys(monthlySums).sort();
 
   let lastCoveredMonth: string | null = null;
   const monthlyAllocation: Record<string, number> = {};
+  const contributionsByMonth: Record<string, CspAmortizationContribution[]> =
+    {};
 
   for (const m of sortedMonths) {
     const totalAmount = Math.abs(monthlySums[m] || 0);
@@ -196,11 +202,30 @@ export function calculateForwardAmortization(
     for (let i = 0; i < periodMonths; i++) {
       monthlyAllocation[cursor] =
         (monthlyAllocation[cursor] || 0) + monthlyAmount;
+      if (!contributionsByMonth[cursor]) {
+        contributionsByMonth[cursor] = [];
+      }
+      contributionsByMonth[cursor].push({
+        paidMonth: m,
+        paidAmount: totalAmount,
+        monthlyAmount,
+        startMonth,
+        endMonth,
+        remainingMonths: periodMonths - i,
+      });
       cursor = monthUtils.addMonths(cursor, 1);
     }
   }
 
-  return monthlyAllocation;
+  return { monthlyAllocation, contributionsByMonth };
+}
+
+export function calculateForwardAmortization(
+  monthlySums: Record<string, number>,
+  periodMonths: number,
+): Record<string, number> {
+  return calculateForwardAmortizationDetails(monthlySums, periodMonths)
+    .monthlyAllocation;
 }
 
 export function useCspCategoryAudits(
@@ -280,13 +305,15 @@ export function useCspCategoryAudits(
       for (const cat of amortizedCats) {
         const N = cat.moving_average_months || 12;
         const catMonths = sumsByCatAndMonth[cat.id] || {};
-        const monthlyAllocation = calculateForwardAmortization(catMonths, N);
+        const { monthlyAllocation, contributionsByMonth } =
+          calculateForwardAmortizationDetails(catMonths, N);
         const actualAmount = monthlyAllocation[month] || 0;
 
         audits[cat.id] = {
           average: actualAmount,
           deviation: 0,
           flag: null,
+          contributions: contributionsByMonth[month] ?? [],
         };
       }
 
@@ -294,6 +321,116 @@ export function useCspCategoryAudits(
     },
     placeholderData: {},
     enabled: !!month && categories.length > 0,
+  });
+}
+
+export function useCspUncategorizedForMonth(month: string) {
+  return useQuery({
+    queryKey: ['csp-uncategorized', month],
+    queryFn: async () => {
+      const { data } = await send(
+        'query',
+        q('transactions')
+          .filter({
+            date: { $transform: '$month', $eq: month },
+            tombstone: false,
+            is_parent: false,
+            transfer_id: null,
+            'account.offbudget': false,
+            csp_category: null,
+          })
+          .select(['id', 'amount'])
+          .serialize(),
+      );
+      const rows = (data ?? []) as Array<{ id: string; amount: number }>;
+      const total = rows.reduce((sum, r) => sum + Math.abs(r.amount || 0), 0);
+      return { count: rows.length, total };
+    },
+    placeholderData: { count: 0, total: 0 },
+    enabled: !!month,
+  });
+}
+
+export type CspCategoryDrift = {
+  avg6: number;
+  consecutiveOverMonths: number;
+};
+
+export function useCspTrailingDriftForMonth(month: string) {
+  return useQuery({
+    queryKey: ['csp-trailing-drift', month],
+    queryFn: async () => {
+      const startMonth = monthUtils.subMonths(month, 5);
+      const windowMonths = monthUtils.rangeInclusive(startMonth, month);
+
+      const { data } = await send(
+        'query',
+        q('transactions')
+          .filter({
+            tombstone: false,
+            'account.offbudget': false,
+            csp_category: { $ne: null },
+            date: {
+              $transform: '$month',
+              $gte: startMonth,
+              $lte: month,
+            },
+          })
+          .select(['csp_category', { month: { $month: '$date' } }, 'amount'])
+          .serialize(),
+      );
+
+      const sumsByCatAndMonth: Record<string, Record<string, number>> = {};
+      for (const row of (data ?? []) as Array<{
+        csp_category: string;
+        month: string;
+        amount: number;
+      }>) {
+        if (!sumsByCatAndMonth[row.csp_category]) {
+          sumsByCatAndMonth[row.csp_category] = {};
+        }
+        sumsByCatAndMonth[row.csp_category][row.month] =
+          (sumsByCatAndMonth[row.csp_category][row.month] || 0) + row.amount;
+      }
+
+      const targets = (await send('csp/get-targets', { month })) as Record<
+        string,
+        number
+      >;
+
+      const res: Record<string, CspCategoryDrift> = {};
+      for (const [catId, monthMap] of Object.entries(sumsByCatAndMonth)) {
+        const activeMonths = windowMonths.filter(
+          m => Math.abs(monthMap[m] || 0) > 0,
+        );
+        if (activeMonths.length === 0) continue;
+
+        const sum6 = activeMonths.reduce(
+          (sum, m) => sum + Math.abs(monthMap[m] || 0),
+          0,
+        );
+        const avg6 = Math.round(sum6 / activeMonths.length);
+
+        const target = Math.abs(targets[catId] ?? 0);
+        let consecutiveOverMonths = 0;
+        if (target > 0) {
+          for (let i = windowMonths.length - 1; i >= 0; i--) {
+            const mAmt = Math.abs(monthMap[windowMonths[i]] || 0);
+            if (mAmt >= target * 1.1) {
+              consecutiveOverMonths += 1;
+            } else {
+              break;
+            }
+          }
+        }
+
+        res[catId] = { avg6, consecutiveOverMonths };
+      }
+
+      return res;
+    },
+    placeholderData: {},
+    enabled: !!month,
   });
 }
 
@@ -383,6 +520,7 @@ export function CspAmountCell({
   targetAmount,
   spentAmount,
   isIncome,
+  stacked = false,
 }: {
   amount: number;
   percentage?: number;
@@ -390,6 +528,7 @@ export function CspAmountCell({
   targetAmount?: number;
   spentAmount?: number;
   isIncome?: boolean;
+  stacked?: boolean;
 }) {
   const absAmount = Math.abs(amount);
   const formatted = integerToCurrency(absAmount);
@@ -408,6 +547,52 @@ export function CspAmountCell({
     dimIfZero && absAmount === 0
       ? { color: theme.pageTextSubdued }
       : defaultColorStyle;
+
+  if (stacked) {
+    return (
+      <View
+        style={{
+          flexDirection: 'column',
+          alignItems: 'flex-end',
+          justifyContent: 'center',
+          lineHeight: 1.15,
+        }}
+      >
+        <View
+          style={{
+            flexDirection: 'row',
+            justifyContent: 'flex-end',
+            alignItems: 'center',
+          }}
+        >
+          {ArrowIcon && (
+            <ArrowIcon
+              width={10}
+              height={10}
+              style={{
+                color: devColor ?? theme.pageTextSubdued,
+                marginRight: 2,
+              }}
+            />
+          )}
+          <Text style={{ ...styles.tnum, textAlign: 'right', ...colorStyle }}>
+            {formatted}
+          </Text>
+        </View>
+        {percentage !== undefined && (
+          <Text
+            style={{
+              ...styles.tnum,
+              fontSize: 10,
+              color: theme.pageTextSubdued,
+            }}
+          >
+            {percentage.toFixed(1)}%
+          </Text>
+        )}
+      </View>
+    );
+  }
 
   return (
     <View
@@ -581,6 +766,24 @@ export function useCspGroupAmounts(group: CategoryGroupEntity, month?: string) {
   };
 }
 
+export function roundUpToCleanCspTarget(amount: number): number {
+  const abs = Math.abs(Math.round(amount));
+  if (abs === 0) return 0;
+
+  let step: number;
+  if (abs < 10_000) {
+    step = 500;
+  } else if (abs < 50_000) {
+    step = 1_000;
+  } else if (abs < 200_000) {
+    step = 2_500;
+  } else {
+    step = 5_000;
+  }
+
+  return Math.ceil(abs / step) * step;
+}
+
 const CspCategoryMonth = memo(function CspCategoryMonth({
   category,
   isLast,
@@ -589,7 +792,14 @@ const CspCategoryMonth = memo(function CspCategoryMonth({
   onEdit,
   onShowActivity,
 }: CategoryMonthProps) {
+  const { t } = useTranslation();
+  const locale = useLocale();
   const queryClient = useQueryClient();
+  const [driftOpen, setDriftOpen] = useState(false);
+  const driftTriggerRef = useRef<HTMLButtonElement | null>(null);
+
+  const { audits } = useCspMonthData(month);
+  const { data: driftMap = {} } = useCspTrailingDriftForMonth(month);
   const {
     targetAmount,
     spentAmount,
@@ -598,6 +808,52 @@ const CspCategoryMonth = memo(function CspCategoryMonth({
     isIncome,
     isAutomatic,
   } = useCspCategoryAmounts(category, month);
+
+  const amortPeriod = (category as CSPCategoryEntity).moving_average_months;
+  const contributions = audits[category.id]?.contributions ?? [];
+  const hasAmortBreakdown =
+    amortPeriod != null && amortPeriod > 0 && contributions.length > 0;
+
+  const drift = driftMap[category.id];
+  const suggestedDriftTarget = drift ? roundUpToCleanCspTarget(drift.avg6) : 0;
+  const hasDrift =
+    !isIncome &&
+    !isAutomatic &&
+    !(amortPeriod != null && amortPeriod > 0) &&
+    drift != null &&
+    drift.consecutiveOverMonths >= 3 &&
+    suggestedDriftTarget > targetAmount &&
+    Math.abs(drift.avg6 - targetAmount) >= 1000;
+
+  const actualCell = (
+    <ClickableCell
+      onClick={() => onShowActivity(category.id, month, 'csp_category')}
+    >
+      <View
+        style={{
+          flexDirection: 'row',
+          justifyContent: 'flex-end',
+          alignItems: 'center',
+          width: '100%',
+          ...(hasAmortBreakdown
+            ? {
+                textDecoration: 'underline dotted',
+                textUnderlineOffset: 2,
+              }
+            : {}),
+        }}
+      >
+        <CspAmountCell
+          amount={spentAmount}
+          percentage={spentPercentage}
+          dimIfZero
+          targetAmount={targetAmount}
+          spentAmount={spentAmount}
+          isIncome={isIncome}
+        />
+      </View>
+    </ClickableCell>
+  );
 
   return (
     <View
@@ -618,8 +874,151 @@ const CspCategoryMonth = memo(function CspCategoryMonth({
         style={{
           flex: 1,
           flexDirection: 'row',
+          alignItems: 'center',
         }}
       >
+        {hasDrift && drift && (
+          <>
+            <Tooltip
+              content={t(
+                'Over plan {{count}} months in a row · 6-mo avg {{avg}} (click to calibrate)',
+                {
+                  count: drift.consecutiveOverMonths,
+                  avg: integerToCurrency(drift.avg6),
+                },
+              )}
+            >
+              <Button
+                ref={driftTriggerRef}
+                variant="bare"
+                aria-label={t('Calibrate planned target from 6-month average')}
+                onPress={() => setDriftOpen(true)}
+                style={{
+                  padding: '2px 3px',
+                  marginLeft: 2,
+                  minWidth: 12,
+                  height: 18,
+                  flexShrink: 0,
+                }}
+              >
+                <Text
+                  style={{
+                    color: theme.warningText,
+                    fontSize: 10,
+                    lineHeight: 1,
+                  }}
+                >
+                  ●
+                </Text>
+              </Button>
+            </Tooltip>
+            {driftOpen && (
+              <Popover
+                triggerRef={driftTriggerRef}
+                isOpen={driftOpen}
+                onOpenChange={setDriftOpen}
+                placement="bottom start"
+                style={{ padding: 12, minWidth: 250, maxWidth: 310 }}
+              >
+                <View style={{ gap: 8 }}>
+                  <View
+                    style={{
+                      borderBottom: `1px solid ${theme.tableBorder}`,
+                      paddingBottom: 6,
+                    }}
+                  >
+                    <Text style={{ fontWeight: 600, fontSize: 13 }}>
+                      {category.name}
+                    </Text>
+                    <Text
+                      style={{
+                        fontSize: 12,
+                        color: theme.warningText,
+                        marginTop: 2,
+                      }}
+                    >
+                      <Trans count={drift.consecutiveOverMonths}>
+                        Over plan {{ count: drift.consecutiveOverMonths }}{' '}
+                        consecutive months
+                      </Trans>
+                    </Text>
+                  </View>
+                  <View
+                    style={{
+                      flexDirection: 'row',
+                      justifyContent: 'space-between',
+                      fontSize: 12,
+                    }}
+                  >
+                    <Text style={{ color: theme.pageTextSubdued }}>
+                      <Trans>Current Planned</Trans>
+                    </Text>
+                    <Text style={{ ...styles.tnum }}>
+                      {integerToCurrency(targetAmount)}
+                    </Text>
+                  </View>
+                  <View
+                    style={{
+                      flexDirection: 'row',
+                      justifyContent: 'space-between',
+                      fontSize: 12,
+                    }}
+                  >
+                    <Text style={{ color: theme.pageTextSubdued }}>
+                      <Trans>6-Month Average</Trans>
+                    </Text>
+                    <Text style={{ ...styles.tnum, fontWeight: 600 }}>
+                      {integerToCurrency(drift.avg6)}
+                    </Text>
+                  </View>
+                  <View
+                    style={{
+                      flexDirection: 'row',
+                      justifyContent: 'flex-end',
+                      gap: 8,
+                      marginTop: 4,
+                    }}
+                  >
+                    <Button
+                      variant="normal"
+                      onPress={() => setDriftOpen(false)}
+                      style={{ fontSize: 12 }}
+                    >
+                      <Trans>Keep</Trans>
+                    </Button>
+                    <Button
+                      variant="primary"
+                      onPress={async () => {
+                        await send('csp/set-target', {
+                          month,
+                          category: category.id,
+                          amount: suggestedDriftTarget,
+                        });
+                        void queryClient.invalidateQueries({
+                          queryKey: ['csp-targets'],
+                        });
+                        void queryClient.invalidateQueries({
+                          queryKey: ['csp-trailing-drift'],
+                        });
+                        setDriftOpen(false);
+                      }}
+                      style={{ fontSize: 12 }}
+                    >
+                      <Trans
+                        values={{
+                          target: integerToCurrency(suggestedDriftTarget),
+                        }}
+                      >
+                        Set to{' '}
+                        {{ target: integerToCurrency(suggestedDriftTarget) }}
+                      </Trans>
+                    </Button>
+                  </View>
+                </View>
+              </Popover>
+            )}
+          </>
+        )}
         <InputCell
           name="target"
           width="flex"
@@ -667,6 +1066,9 @@ const CspCategoryMonth = memo(function CspCategoryMonth({
                 amount: newAmount,
               });
               void queryClient.invalidateQueries({ queryKey: ['csp-targets'] });
+              void queryClient.invalidateQueries({
+                queryKey: ['csp-trailing-drift'],
+              });
             }
           }}
         />
@@ -679,18 +1081,149 @@ const CspCategoryMonth = memo(function CspCategoryMonth({
           ...(isLast && { borderBottomWidth: 0 }),
         }}
       >
-        <ClickableCell
-          onClick={() => onShowActivity(category.id, month, 'csp_category')}
-        >
-          <CspAmountCell
-            amount={spentAmount}
-            percentage={spentPercentage}
-            dimIfZero
-            targetAmount={targetAmount}
-            spentAmount={spentAmount}
-            isIncome={isIncome}
-          />
-        </ClickableCell>
+        {hasAmortBreakdown ? (
+          <Tooltip
+            placement="bottom end"
+            style={{
+              ...styles.tooltip,
+              padding: 12,
+              minWidth: 260,
+              maxWidth: 330,
+            }}
+            content={
+              <View style={{ gap: 8 }}>
+                <View
+                  style={{
+                    borderBottom: `1px solid ${theme.tableBorder}`,
+                    paddingBottom: 6,
+                  }}
+                >
+                  <Text style={{ fontWeight: 600, fontSize: 13 }}>
+                    {category.name}
+                  </Text>
+                  <Text
+                    style={{
+                      fontSize: 12,
+                      color: theme.pageTextSubdued,
+                      marginTop: 2,
+                    }}
+                  >
+                    <Trans count={amortPeriod}>
+                      Forward amortization ({{ count: amortPeriod }} months)
+                    </Trans>
+                  </Text>
+                </View>
+
+                {contributions.map((item, idx) => (
+                  <View
+                    key={`${item.paidMonth}-${idx}`}
+                    style={{
+                      gap: 4,
+                      padding: 8,
+                      borderRadius: 4,
+                      backgroundColor: theme.tableHeaderBackground,
+                      border: `1px solid ${theme.tableBorder}`,
+                      fontSize: 12,
+                    }}
+                  >
+                    <View
+                      style={{
+                        flexDirection: 'row',
+                        justifyContent: 'space-between',
+                        gap: 12,
+                      }}
+                    >
+                      <Text style={{ fontWeight: 500 }}>
+                        <Trans
+                          values={{
+                            month: monthUtils.format(
+                              item.paidMonth,
+                              'MMM yyyy',
+                              locale,
+                            ),
+                          }}
+                        >
+                          Paid{' '}
+                          {{
+                            month: monthUtils.format(
+                              item.paidMonth,
+                              'MMM yyyy',
+                              locale,
+                            ),
+                          }}
+                        </Trans>
+                      </Text>
+                      <Text style={{ ...styles.tnum, fontWeight: 600 }}>
+                        {integerToCurrency(item.paidAmount)}
+                      </Text>
+                    </View>
+                    <View
+                      style={{
+                        flexDirection: 'row',
+                        justifyContent: 'space-between',
+                        gap: 12,
+                      }}
+                    >
+                      <Text style={{ color: theme.pageTextSubdued }}>
+                        <Trans>Coverage</Trans>
+                      </Text>
+                      <Text style={{ color: theme.pageTextSubdued }}>
+                        {monthUtils.format(item.startMonth, 'MMM yyyy', locale)}{' '}
+                        – {monthUtils.format(item.endMonth, 'MMM yyyy', locale)}
+                      </Text>
+                    </View>
+                    <View
+                      style={{
+                        flexDirection: 'row',
+                        justifyContent: 'space-between',
+                        gap: 12,
+                      }}
+                    >
+                      <Text style={{ color: theme.pageTextSubdued }}>
+                        <Trans>Monthly share</Trans>
+                      </Text>
+                      <Text style={{ ...styles.tnum, fontWeight: 500 }}>
+                        {integerToCurrency(item.monthlyAmount)}
+                      </Text>
+                    </View>
+                    <View
+                      style={{
+                        flexDirection: 'row',
+                        justifyContent: 'space-between',
+                        gap: 12,
+                      }}
+                    >
+                      <Text style={{ color: theme.pageTextSubdued }}>
+                        <Trans>Remaining</Trans>
+                      </Text>
+                      <Text
+                        style={{
+                          ...styles.tnum,
+                          color:
+                            item.remainingMonths <= 1
+                              ? theme.warningText
+                              : theme.pageTextSubdued,
+                        }}
+                      >
+                        <Trans count={item.remainingMonths}>
+                          {{ count: item.remainingMonths }} mo left
+                        </Trans>
+                      </Text>
+                    </View>
+                  </View>
+                ))}
+
+                <Text style={{ fontSize: 11, color: theme.pageTextSubdued }}>
+                  <Trans>Click cell to view transactions</Trans>
+                </Text>
+              </View>
+            }
+          >
+            {actualCell}
+          </Tooltip>
+        ) : (
+          actualCell
+        )}
       </Field>
     </View>
   );
@@ -960,6 +1493,7 @@ export function AccountGroupRow({
 
 function CspBudgetSummary({ month }: BudgetSummaryProps) {
   const currentMonth = monthUtils.currentMonth();
+  const navigate = useNavigate();
   const [collapsed, setCollapsed] = useLocalPref('budget.summaryCollapsed');
   const locale = useLocale();
 
@@ -967,6 +1501,40 @@ function CspBudgetSummary({ month }: BudgetSummaryProps) {
   const accountTypes = accountTypesRaw ? JSON.parse(accountTypesRaw) : {};
 
   const { data: accounts = [] } = useAccounts();
+  const { data: uncategorized = { count: 0, total: 0 } } =
+    useCspUncategorizedForMonth(month);
+  const { actuals, targets, audits, categoryGroups } = useCspMonthData(month);
+
+  const guiltFreeGroup = categoryGroups.find(g =>
+    g.name.toLowerCase().includes('guilt-free'),
+  );
+  const guiltFreePlanned = guiltFreeGroup
+    ? (guiltFreeGroup.categories ?? []).reduce(
+        (sum, cat) => sum + getCspTargetAmount(cat, categoryGroups, targets),
+        0,
+      )
+    : 0;
+  const guiltFreeSpent = guiltFreeGroup
+    ? (guiltFreeGroup.categories ?? []).reduce(
+        (sum, cat) =>
+          sum + getCspSpentAmount(cat, actuals, audits, categoryGroups),
+        0,
+      )
+    : 0;
+  const guiltFreeRemaining = guiltFreePlanned - guiltFreeSpent;
+  const guiltFreeSpentPct =
+    guiltFreePlanned > 0
+      ? Math.round((guiltFreeSpent / guiltFreePlanned) * 100)
+      : 0;
+
+  const isCurrent = month === currentMonth;
+  const todayStr = monthUtils.currentDay();
+  const dayOfMonth = Number(todayStr.slice(8, 10)) || 1;
+  const daysInMonth =
+    Number(monthUtils.lastDayOfMonth(month).slice(8, 10)) || 30;
+  const monthProgressPct = Math.round((dayOfMonth / daysInMonth) * 100);
+  const isAheadOfPace = guiltFreeSpentPct - monthProgressPct > 10;
+
   const { data: balances = {} } = useQuery({
     queryKey: ['csp-balances', month],
     queryFn: async () => {
@@ -1175,9 +1743,110 @@ function CspBudgetSummary({ month }: BudgetSummaryProps) {
               balances={balances}
             />
           </View>
-          <View style={{ margin: '23px 0' }}>
+          <View style={{ margin: '18px 0' }}>
             <CspTotalNetWorth />
           </View>
+          {isCurrent && guiltFreePlanned > 0 && (
+            <View
+              data-testid="csp-guilt-free-pace"
+              style={{
+                flexDirection: 'row',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                padding: '6px 12px',
+                borderTop: `1px solid ${theme.tableBorder}`,
+                backgroundColor: theme.budgetHeaderCurrentMonth,
+                fontSize: 12,
+                gap: 6,
+              }}
+            >
+              <Text style={{ color: theme.pageTextSubdued }}>
+                <Trans>Guilt-Free left</Trans>
+              </Text>
+              <View
+                style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}
+              >
+                <Text
+                  style={{
+                    ...styles.tnum,
+                    fontWeight: 600,
+                    color:
+                      guiltFreeRemaining < 0
+                        ? theme.errorText
+                        : isAheadOfPace
+                          ? theme.warningText
+                          : theme.tableText,
+                  }}
+                >
+                  {integerToCurrency(guiltFreeRemaining)}
+                </Text>
+                <Text
+                  style={{
+                    ...styles.tnum,
+                    fontSize: 11,
+                    color: theme.pageTextSubdued,
+                  }}
+                >
+                  ({guiltFreeSpentPct}% · d{dayOfMonth}/{daysInMonth})
+                </Text>
+              </View>
+            </View>
+          )}
+          {uncategorized.count > 0 && (
+            <Button
+              variant="bare"
+              data-testid="csp-uncategorized-banner"
+              onPress={() => {
+                void navigate('/accounts', {
+                  state: {
+                    goBack: true,
+                    filterConditions: [
+                      {
+                        field: 'csp_category',
+                        op: 'is',
+                        value: null,
+                        type: 'id',
+                      },
+                      { field: 'account', op: 'onBudget', value: '' },
+                      {
+                        field: 'date',
+                        op: 'is',
+                        value: month,
+                        options: { month: true },
+                        type: 'date',
+                      },
+                    ],
+                  },
+                });
+              }}
+              style={{
+                width: '100%',
+                borderRadius: 0,
+                borderTop: `1px solid ${theme.warningBorder}`,
+                backgroundColor: theme.warningBackground,
+                padding: '6px 12px',
+                justifyContent: 'space-between',
+                fontSize: 12,
+                color: theme.warningTextDark,
+              }}
+            >
+              <Text style={{ ...styles.tnum, color: theme.warningTextDark }}>
+                <Trans
+                  count={uncategorized.count}
+                  values={{
+                    count: uncategorized.count,
+                    total: integerToCurrency(uncategorized.total),
+                  }}
+                >
+                  {{ count: uncategorized.count }} uncategorized (
+                  {{ total: integerToCurrency(uncategorized.total) }})
+                </Trans>
+              </Text>
+              <Text style={{ fontWeight: 600, color: theme.warningTextDark }}>
+                <Trans>Review →</Trans>
+              </Text>
+            </Button>
+          )}
         </>
       )}
     </View>

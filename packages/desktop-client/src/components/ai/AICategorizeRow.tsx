@@ -79,6 +79,7 @@ type AICategorizeRowProps = {
   isBusy: boolean;
   hasRuleConflict: boolean;
   siblingCount: number;
+  cspFirst?: boolean;
   categoryGroups: CategoryGroupEntity[];
   cspCategoryGroups: CspCategoryGroupWithCategories[];
   accounts: AccountEntity[];
@@ -161,6 +162,7 @@ export function AICategorizeRow({
   isBusy,
   hasRuleConflict,
   siblingCount,
+  cspFirst = false,
   categoryGroups,
   cspCategoryGroups,
   accounts,
@@ -182,6 +184,11 @@ export function AICategorizeRow({
 
   const rowStandardGroups = withSuggestedStandardGroup(categoryGroups, row);
   const rowCspGroups = withSuggestedCspGroup(cspCategoryGroups, row);
+  const selectedStandardName = row.selectedStandardId
+    ? (rowStandardGroups
+        .flatMap(g => g.categories ?? [])
+        .find(c => c.id === row.selectedStandardId)?.name ?? null)
+    : null;
 
   const isExistingStandard =
     tx.category != null &&
@@ -336,6 +343,20 @@ export function AICategorizeRow({
             >
               {accountDisplay}
             </Text>
+            {cspFirst && selectedStandardName ? (
+              <Text
+                style={{
+                  fontSize: 12,
+                  color: theme.pageTextSubdued,
+                  whiteSpace: 'nowrap',
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                  flexShrink: 1,
+                }}
+              >
+                · {selectedStandardName}
+              </Text>
+            ) : null}
             {tx.notes ? (
               <Tooltip content={tx.notes}>
                 <Text
@@ -376,52 +397,54 @@ export function AICategorizeRow({
         </View>
 
         {/* Standard Category */}
-        <View
-          style={{ width: COLUMN_WIDTHS.category, flexShrink: 0 }}
-          onClick={e => e.stopPropagation()}
-        >
-          {isLoading ? (
-            <View className={skeletonClass} style={{ height: 28 }} />
-          ) : (
-            <View style={{ gap: 2 }}>
-              <SheetNameProvider
-                name={monthUtils.sheetForMonth(
-                  monthUtils.monthFromDate(tx.date),
-                )}
-              >
-                <CategoryAutocomplete
-                  categoryGroups={rowStandardGroups}
-                  value={row.selectedStandardId}
-                  onSelect={id => onCategorySelected(tx.id, 'standard', id)}
-                  showSplitOption={false}
-                  updateOnValueChange
-                  inputProps={{
-                    placeholder: t('Select category…'),
-                    style: {
-                      fontSize: 12,
-                      ...(isNewStandard
-                        ? {
-                            borderColor: theme.pillBorderSelected,
-                            backgroundColor: theme.pillBackgroundSelected,
-                          }
-                        : isExistingStandard
+        {!cspFirst && (
+          <View
+            style={{ width: COLUMN_WIDTHS.category, flexShrink: 0 }}
+            onClick={e => e.stopPropagation()}
+          >
+            {isLoading ? (
+              <View className={skeletonClass} style={{ height: 28 }} />
+            ) : (
+              <View style={{ gap: 2 }}>
+                <SheetNameProvider
+                  name={monthUtils.sheetForMonth(
+                    monthUtils.monthFromDate(tx.date),
+                  )}
+                >
+                  <CategoryAutocomplete
+                    categoryGroups={rowStandardGroups}
+                    value={row.selectedStandardId}
+                    onSelect={id => onCategorySelected(tx.id, 'standard', id)}
+                    showSplitOption={false}
+                    updateOnValueChange
+                    inputProps={{
+                      placeholder: t('Select category…'),
+                      style: {
+                        fontSize: 12,
+                        ...(isNewStandard
                           ? {
-                              borderStyle: 'dashed',
-                              color: theme.pageTextLight,
+                              borderColor: theme.pillBorderSelected,
+                              backgroundColor: theme.pillBackgroundSelected,
                             }
-                          : {}),
-                    },
-                  }}
-                />
-              </SheetNameProvider>
-              {isExistingStandard && (
-                <Text style={{ fontSize: 10, color: theme.pageTextSubdued }}>
-                  <Trans>Already set</Trans>
-                </Text>
-              )}
-            </View>
-          )}
-        </View>
+                          : isExistingStandard
+                            ? {
+                                borderStyle: 'dashed',
+                                color: theme.pageTextLight,
+                              }
+                            : {}),
+                      },
+                    }}
+                  />
+                </SheetNameProvider>
+                {isExistingStandard && (
+                  <Text style={{ fontSize: 10, color: theme.pageTextSubdued }}>
+                    <Trans>Already set</Trans>
+                  </Text>
+                )}
+              </View>
+            )}
+          </View>
+        )}
 
         {/* CSP Category */}
         <View

@@ -6,6 +6,7 @@ import { AnimatedLoading } from '@actual-app/components/icons/AnimatedLoading';
 import { SvgExpandArrow } from '@actual-app/components/icons/v0';
 import { SvgArrowLeft } from '@actual-app/components/icons/v1';
 import { Input } from '@actual-app/components/input';
+import { ModeButton } from '@actual-app/components/mode-button';
 import { styles } from '@actual-app/components/styles';
 import { Text } from '@actual-app/components/text';
 import { theme } from '@actual-app/components/theme';
@@ -35,6 +36,8 @@ import {
 import type { ReviewRowDraft } from './aiCategorizeUtils';
 import { commitAICategorizationBatch } from './commitAICategorization';
 import type { BatchCommitProgress } from './commitAICategorization';
+
+const CSP_FIRST_STORAGE_KEY = 'actual:ai-categorize-csp-first';
 
 type SiblingCascadePrompt = {
   payeeName: string;
@@ -77,6 +80,24 @@ export function AICategorizePage() {
   const { data: accounts = [] } = useAccounts();
 
   const [search, setSearch] = useState('');
+  const [cspFirst, setCspFirst] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem(CSP_FIRST_STORAGE_KEY) === 'true';
+    } catch {
+      return false;
+    }
+  });
+  const toggleCspFirst = () => {
+    setCspFirst(prev => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem(CSP_FIRST_STORAGE_KEY, String(next));
+      } catch {
+        // Ignore storage write errors
+      }
+      return next;
+    });
+  };
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [certainCollapsed, setCertainCollapsed] = useState(false);
   const [cascadePrompt, setCascadePrompt] =
@@ -348,6 +369,9 @@ export function AICategorizePage() {
           </View>
 
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+            <ModeButton selected={cspFirst} onSelect={toggleCspFirst}>
+              <Trans>CSP-First</Trans>
+            </ModeButton>
             {totalCount > 0 && (
               <Input
                 value={search}
@@ -769,17 +793,19 @@ export function AICategorizePage() {
               >
                 <Trans>Amount</Trans>
               </Text>
-              <Text
-                style={{
-                  width: COLUMN_WIDTHS.category,
-                  flexShrink: 0,
-                  fontSize: 12,
-                  fontWeight: 600,
-                  color: theme.tableHeaderText,
-                }}
-              >
-                <Trans>Category</Trans>
-              </Text>
+              {!cspFirst && (
+                <Text
+                  style={{
+                    width: COLUMN_WIDTHS.category,
+                    flexShrink: 0,
+                    fontSize: 12,
+                    fontWeight: 600,
+                    color: theme.tableHeaderText,
+                  }}
+                >
+                  <Trans>Category</Trans>
+                </Text>
+              )}
               <Text
                 style={{
                   width: COLUMN_WIDTHS.cspCategory,
@@ -884,6 +910,7 @@ export function AICategorizePage() {
                               ? (payeeCounts.get(row.tx.payee) ?? 1)
                               : 1
                           }
+                          cspFirst={cspFirst}
                           categoryGroups={categoryGroups}
                           cspCategoryGroups={cspCategoryGroups}
                           accounts={accounts}
@@ -976,6 +1003,7 @@ export function AICategorizePage() {
                                 ? (payeeCounts.get(row.tx.payee) ?? 1)
                                 : 1
                             }
+                            cspFirst={cspFirst}
                             categoryGroups={categoryGroups}
                             cspCategoryGroups={cspCategoryGroups}
                             accounts={accounts}
@@ -1034,6 +1062,7 @@ export function AICategorizePage() {
                               ? (payeeCounts.get(row.tx.payee) ?? 1)
                               : 1
                           }
+                          cspFirst={cspFirst}
                           categoryGroups={categoryGroups}
                           cspCategoryGroups={cspCategoryGroups}
                           accounts={accounts}

@@ -22,6 +22,8 @@ import { View } from '@actual-app/components/view';
 import { send } from '@actual-app/core/platform/client/connection';
 import * as monthUtils from '@actual-app/core/shared/months';
 import type {
+  CategoryEntity,
+  CategoryGroupEntity,
   RuleConditionEntity,
   SankeyWidget,
   TimeFrame,
@@ -52,6 +54,8 @@ import type {
 } from '#components/reports/spreadsheets/sankey-spreadsheet';
 import { useReport } from '#components/reports/useReport';
 import { useCategories } from '#hooks/useCategories';
+import { useCspCategories } from '#hooks/useCspCategories';
+import type { CspCategoryGroupWithCategories } from '#hooks/useCspCategories';
 import { useDashboardWidget } from '#hooks/useDashboardWidget';
 import { useFormatList } from '#hooks/useFormatList';
 import { useLocale } from '#hooks/useLocale';
@@ -81,6 +85,41 @@ export function topNNodes(cardHeight: number): number {
   const PX_PER_NODE = 35;
   const heightBasedTopN = Math.max(2, Math.floor(cardHeight / PX_PER_NODE));
   return heightBasedTopN;
+}
+
+export function adaptCspGroupsForSankey(
+  grouped: CspCategoryGroupWithCategories[],
+): CategoryGroupEntity[] {
+  return grouped
+    .map(g => {
+      const isIncome = g.name.toLowerCase().includes('income');
+      const categories = (g.categories ?? [])
+        .filter(c => !c.name.includes('N/A') && !c.name.includes('Ignored'))
+        .map((c): CategoryEntity => ({
+          id: c.id,
+          name: c.name,
+          group: c.group,
+          sort_order: c.sort_order,
+          tombstone: c.tombstone,
+          is_income: isIncome,
+          hidden: false,
+        }));
+      return {
+        id: g.id,
+        name: g.name,
+        sort_order: g.sort_order,
+        tombstone: g.tombstone,
+        is_income: isIncome,
+        hidden: false,
+        categories,
+      } satisfies CategoryGroupEntity;
+    })
+    .filter(
+      g =>
+        !g.name.includes('N/A') &&
+        !g.name.includes('Ignored') &&
+        g.categories.length > 0,
+    );
 }
 
 type GraphMode = 'budgeted' | 'spent';
@@ -522,6 +561,8 @@ function SankeyInner({ widget }: SankeyInnerProps) {
   const [showTransfers, setShowTransfers] = useState(
     widget?.meta?.showTransfers ?? false,
   );
+  const [cspMode, setCspMode] = useState(widget?.meta?.cspMode ?? false);
+  const effectiveGraphMode: GraphMode = cspMode ? 'spent' : graphMode;
 
   const [layerRange, setLayerRange] = useState<LayerRange>(() =>
     normalizeLayerRange(widget?.meta?.mode ?? 'spent', {
@@ -538,8 +579,8 @@ function SankeyInner({ widget }: SankeyInnerProps) {
   const layerTo = layerRange.to;
 
   useEffect(() => {
-    setLayerRange(prev => normalizeLayerRange(graphMode, prev));
-  }, [graphMode]);
+    setLayerRange(prev => normalizeLayerRange(effectiveGraphMode, prev));
+  }, [effectiveGraphMode]);
 
   const layerLabels = useMemo<Record<GraphLayer, string>>(
     () => ({
@@ -547,19 +588,21 @@ function SankeyInner({ widget }: SankeyInnerProps) {
       [GraphLayers.IncomeCategory]: t('Income category'),
       [GraphLayers.Account]: t('Account'),
       [GraphLayers.Budget]: t('Budget'),
-      [GraphLayers.CategoryGroup]: t('Category group'),
-      [GraphLayers.Category]: t('Category'),
+      [GraphLayers.CategoryGroup]: cspMode
+        ? t('CSP group')
+        : t('Category group'),
+      [GraphLayers.Category]: cspMode ? t('CSP category') : t('Category'),
     }),
-    [t],
+    [t, cspMode],
   );
 
   const fromLayerMenuItems = useMemo(
-    () => getLayerMenuItems(graphMode, 'from', layerTo),
-    [graphMode, layerTo],
+    () => getLayerMenuItems(effectiveGraphMode, 'from', layerTo),
+    [effectiveGraphMode, layerTo],
   );
   const toLayerMenuItems = useMemo(
-    () => getLayerMenuItems(graphMode, 'to', layerFrom),
-    [graphMode, layerFrom],
+    () => getLayerMenuItems(effectiveGraphMode, 'to', layerFrom),
+    [effectiveGraphMode, layerFrom],
   );
 
   function onChangeLayer(direction: LayerDirection, layer: GraphLayer) {
@@ -569,16 +612,26 @@ function SankeyInner({ widget }: SankeyInnerProps) {
           ? { ...prev, from: layer }
           : { ...prev, to: layer };
 
-      return normalizeLayerRange(graphMode, next, direction);
+      return normalizeLayerRange(effectiveGraphMode, next, direction);
     });
   }
 
   function onResetLayers() {
-    setLayerRange(getDefaultLayerRange(graphMode));
+    setLayerRange(getDefaultLayerRange(effectiveGraphMode));
   }
 
   const { data: { grouped: groupedCategories = [] } = { grouped: [] } } =
     useCategories();
+  const { data: { grouped: groupedCspCategories = [] } = { grouped: [] } } =
+    useCspCategories();
+
+  const activeCategoryGroups = useMemo(
+    () =>
+      cspMode
+        ? adaptCspGroupsForSankey(groupedCspCategories)
+        : groupedCategories,
+    [cspMode, groupedCspCategories, groupedCategories],
+  );
 
   const baseGraphParams = useMemo(() => {
     if (!datesInitialized) {
@@ -595,12 +648,13 @@ function SankeyInner({ widget }: SankeyInnerProps) {
     return createBaseGraphSpreadsheet(
       boundedStart,
       boundedEnd,
-      groupedCategories,
+      activeCategoryGroups,
       conditions,
       conditionsOp,
-      graphMode,
+      effectiveGraphMode,
       groupAccounts,
       showTransfers,
+      cspMode,
     );
   }, [
     earliestTransaction,
@@ -608,12 +662,13 @@ function SankeyInner({ widget }: SankeyInnerProps) {
     datesInitialized,
     start,
     end,
-    groupedCategories,
+    activeCategoryGroups,
     conditions,
     conditionsOp,
-    graphMode,
+    effectiveGraphMode,
     groupAccounts,
     showTransfers,
+    cspMode,
   ]);
 
   const defaultGetBaseGraph = async (
@@ -639,7 +694,7 @@ function SankeyInner({ widget }: SankeyInnerProps) {
     return buildSankeyData(
       displayBaseGraph,
       topN,
-      groupedCategories,
+      activeCategoryGroups,
       categorySort,
       layerFrom,
       layerTo,
@@ -647,7 +702,7 @@ function SankeyInner({ widget }: SankeyInnerProps) {
   }, [
     displayBaseGraph,
     topN,
-    groupedCategories,
+    activeCategoryGroups,
     categorySort,
     layerFrom,
     layerTo,
@@ -718,7 +773,7 @@ function SankeyInner({ widget }: SankeyInnerProps) {
             ...(widget.meta ?? {}),
             conditions,
             conditionsOp,
-            mode: graphMode,
+            mode: effectiveGraphMode,
             topNcategories,
             categorySort,
             showPercentages,
@@ -731,6 +786,7 @@ function SankeyInner({ widget }: SankeyInnerProps) {
               mode: timeFrameMode,
             },
             groupAccounts,
+            cspMode,
           },
         },
       },
@@ -769,7 +825,7 @@ function SankeyInner({ widget }: SankeyInnerProps) {
   const title = widget?.meta?.name || t('Sankey');
 
   const ignoredFilterFields =
-    graphMode === 'budgeted'
+    effectiveGraphMode === 'budgeted'
       ? [
           ...new Set(
             conditions
@@ -842,7 +898,15 @@ function SankeyInner({ widget }: SankeyInnerProps) {
                 backgroundColor: theme.pillBorderDark,
               }}
             />
-            <GraphModeSelector mode={graphMode} onChange={setGraphMode} />
+            {!cspMode && (
+              <GraphModeSelector mode={graphMode} onChange={setGraphMode} />
+            )}
+            <ModeButton
+              selected={cspMode}
+              onSelect={() => setCspMode(prev => !prev)}
+            >
+              <Trans>CSP Mode</Trans>
+            </ModeButton>
             <View
               style={{
                 width: 1,

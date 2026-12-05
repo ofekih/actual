@@ -20,6 +20,7 @@ import {
   calculateTimeRange,
 } from '#components/reports/reportRanges';
 import {
+  adaptCspGroupsForSankey,
   getDefaultLayerRange,
   topNNodes,
 } from '#components/reports/reports/Sankey';
@@ -34,6 +35,7 @@ import type {
 } from '#components/reports/spreadsheets/sankey-spreadsheet';
 import { useReport } from '#components/reports/useReport';
 import { useCategories } from '#hooks/useCategories';
+import { useCspCategories } from '#hooks/useCspCategories';
 import { useLocale } from '#hooks/useLocale';
 import { useResizeObserver } from '#hooks/useResizeObserver';
 
@@ -62,6 +64,17 @@ export function SankeyCard({
   const [datesInitialized, setDatesInitialized] = useState(false);
   const { data: { grouped: groupedCategories = [] } = { grouped: [] } } =
     useCategories();
+  const { data: { grouped: groupedCspCategories = [] } = { grouped: [] } } =
+    useCspCategories();
+  const cspMode = meta?.cspMode ?? false;
+
+  const activeCategoryGroups = useMemo(
+    () =>
+      cspMode
+        ? adaptCspGroupsForSankey(groupedCspCategories)
+        : groupedCategories,
+    [cspMode, groupedCspCategories, groupedCategories],
+  );
 
   useEffect(() => {
     void Promise.all([
@@ -80,7 +93,7 @@ export function SankeyCard({
     undefined,
     latestTransaction,
   );
-  const mode = meta?.mode ?? 'spent';
+  const mode = cspMode ? 'spent' : (meta?.mode ?? 'spent');
 
   const [cardHeight, setCardHeight] = useState(0);
   const throttledSetCardHeight = useMemo(
@@ -137,12 +150,13 @@ export function SankeyCard({
     return createBaseGraphSpreadsheet(
       boundedStart,
       boundedEnd,
-      groupedCategories,
+      activeCategoryGroups,
       meta?.conditions ?? [],
       meta?.conditionsOp ?? 'and',
       mode,
       groupAccounts,
       meta?.showTransfers ?? false,
+      cspMode,
     );
   }, [
     datesInitialized,
@@ -150,12 +164,13 @@ export function SankeyCard({
     latestTransaction,
     start,
     end,
-    groupedCategories,
+    activeCategoryGroups,
     meta?.conditions,
     meta?.conditionsOp,
     mode,
     groupAccounts,
     meta?.showTransfers,
+    cspMode,
   ]);
 
   const baseGraph = useReport('sankey', baseGraphParams ?? defaultGetBaseGraph);
@@ -176,7 +191,7 @@ export function SankeyCard({
     return buildSankeyData(
       displayBaseGraph,
       topN,
-      groupedCategories,
+      activeCategoryGroups,
       meta?.categorySort ?? 'per-group',
       layerFrom,
       layerTo,
@@ -184,7 +199,7 @@ export function SankeyCard({
   }, [
     displayBaseGraph,
     topN,
-    groupedCategories,
+    activeCategoryGroups,
     meta?.categorySort,
     layerFrom,
     layerTo,

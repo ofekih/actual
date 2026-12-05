@@ -514,6 +514,7 @@ export type SankeyWidget = AbstractWidget<
     showTransfers?: boolean;
     layerFrom?: string;
     layerTo?: string;
+    cspMode?: boolean;
   } | null
 >;
 

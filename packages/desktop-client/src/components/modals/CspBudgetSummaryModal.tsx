@@ -6,6 +6,7 @@ import { Text } from '@actual-app/components/text';
 import { theme } from '@actual-app/components/theme';
 import { View } from '@actual-app/components/view';
 import { send } from '@actual-app/core/platform/client/connection';
+import * as monthUtils from '@actual-app/core/shared/months';
 import { q } from '@actual-app/core/shared/query';
 import { integerToCurrency } from '@actual-app/core/shared/util';
 import { useQuery } from '@tanstack/react-query';
@@ -13,6 +14,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Modal, ModalCloseButton, ModalHeader } from '#components/common/Modal';
 import { AccountGroupRow } from '#components/csp/index';
 import { useAccounts } from '#hooks/useAccounts';
+import { useLocale } from '#hooks/useLocale';
 import { useSyncedPref } from '#hooks/useSyncedPref';
 import type { Modal as ModalType } from '#modals/modalsSlice';
 
@@ -21,20 +23,25 @@ type CspBudgetSummaryModalProps = Extract<
   { name: 'csp-budget-summary' }
 >['options'];
 
-export function CspBudgetSummaryModal(_props: CspBudgetSummaryModalProps) {
+export function CspBudgetSummaryModal({ month }: CspBudgetSummaryModalProps) {
   const { t } = useTranslation();
+  const locale = useLocale();
+  const effectiveMonth = month || monthUtils.currentMonth();
 
   const [accountTypesRaw] = useSyncedPref('csp-account-types');
   const accountTypes = accountTypesRaw ? JSON.parse(accountTypesRaw) : {};
 
   const { data: accounts = [] } = useAccounts();
   const { data: balances = {} } = useQuery({
-    queryKey: ['csp-balances'],
+    queryKey: ['csp-balances', effectiveMonth],
     queryFn: async () => {
       const { data } = await send(
         'query',
         q('transactions')
-          .filter({ tombstone: false })
+          .filter({
+            tombstone: false,
+            date: { $lte: monthUtils.getMonthEnd(effectiveMonth) },
+          })
           .groupBy('account')
           .select(['account', { sum: { $sum: '$amount' } }])
           .serialize(),
@@ -86,7 +93,9 @@ export function CspBudgetSummaryModal(_props: CspBudgetSummaryModalProps) {
       {({ state }) => (
         <>
           <ModalHeader
-            title={t('Net Worth Summary')}
+            title={t('Net Worth ({{month}})', {
+              month: monthUtils.format(effectiveMonth, 'MMM yyyy', locale),
+            })}
             rightContent={<ModalCloseButton onPress={() => state.close()} />}
           />
           <View style={{ padding: '20px 15px', gap: 15 }}>
