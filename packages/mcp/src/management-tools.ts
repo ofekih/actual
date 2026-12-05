@@ -185,6 +185,164 @@ export function registerExtraReadTools(
       }
     },
   );
+
+  // list_simplefin_accounts
+  server.registerTool(
+    'list_simplefin_accounts',
+    {
+      title: 'List SimpleFIN Accounts',
+      description:
+        'Lists all bank and credit card accounts currently available in the configured SimpleFIN Bridge, along with whether each one is already linked to a NO Finances account. Note: SimpleFIN Bridge rate-limits API requests (~24/day), so only call this when discovering accounts to link or diagnosing bank sync.',
+      inputSchema: {
+        include_already_linked: z
+          .boolean()
+          .optional()
+          .describe(
+            'Include SimpleFIN accounts already linked to a NO Finances account (default: true). Set false to show only unlinked accounts.',
+          ),
+        budget_id: budgetIdSchema,
+      },
+      annotations: {
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: true,
+      },
+    },
+    async ({ include_already_linked = true, budget_id }) => {
+      try {
+        const auth = resolveAuthForBudget(context, budget_id);
+        return await runner.withBudget(auth, async (actualApi, meta) => {
+          const [sfAccounts, accountRows] = await Promise.all([
+            fetchSimpleFinAccounts(actualApi),
+            loadAccountLinkRows(actualApi),
+          ]);
+
+          const linkedByExternalId = new Map<string, AccountLinkRow>();
+          for (const row of accountRows) {
+            if (row.account_id) {
+              linkedByExternalId.set(row.account_id, row);
+            }
+          }
+
+          const mapped = sfAccounts.map(acc => {
+            const linked = linkedByExternalId.get(acc.id);
+            const parsedBalance = parseSimpleFinBalance(acc.balance);
+            return {
+              simplefin_account_id: acc.id,
+              name: acc.name,
+              institution: acc.org?.name ?? null,
+              org_domain: acc.org?.domain ?? null,
+              org_id: acc.org?.id ?? null,
+              balance: parsedBalance,
+              already_linked: Boolean(linked),
+              linked_account_id: linked?.id ?? null,
+              linked_account_name: linked?.name ?? null,
+            };
+          });
+
+          const unlinkedCount = mapped.filter(a => !a.already_linked).length;
+          const accounts = include_already_linked
+            ? mapped
+            : mapped.filter(a => !a.already_linked);
+
+          return toJsonContent(
+            {
+              total_simplefin_accounts: mapped.length,
+              unlinked_count: unlinkedCount,
+              returned: accounts.length,
+              accounts,
+            },
+            meta,
+          );
+        });
+      } catch (err) {
+        return toErrorContent(err);
+      }
+    },
+  );
+}
+
+type RawSimpleFinAccount = {
+  id: string;
+  name: string;
+  balance?: number | string | null;
+  org?: {
+    id?: string;
+    name?: string;
+    domain?: string;
+  } | null;
+};
+
+type SimpleFinAccountsResponse = {
+  accounts?: RawSimpleFinAccount[];
+  error_code?: string;
+  error?: string;
+  reason?: string;
+};
+
+type AccountLinkRow = {
+  id: string;
+  name: string;
+  account_id?: string | null;
+  account_sync_source?: string | null;
+  offbudget?: boolean;
+  closed?: boolean;
+};
+
+function parseSimpleFinBalance(
+  value: number | string | null | undefined,
+): number | null {
+  if (value === null || value === undefined || value === '') return null;
+  const num = Number(value);
+  return Number.isFinite(num) ? num : null;
+}
+
+async function fetchSimpleFinAccounts(
+  actualApi: BudgetApi,
+): Promise<RawSimpleFinAccount[]> {
+  const status = await actualApi.getSimpleFinStatus();
+  if (!status?.configured) {
+    throw new Error(
+      'SimpleFIN is not configured on this server. Add a SimpleFIN Bridge setup token in the web app first.',
+    );
+  }
+
+  const res =
+    (await actualApi.getSimpleFinAccounts()) as SimpleFinAccountsResponse;
+  if (res?.error_code === 'INVALID_ACCESS_TOKEN') {
+    throw new Error(
+      'SimpleFIN access token is invalid or expired. Re-enter a SimpleFIN setup token in the web app.',
+    );
+  }
+  if (res?.error_code) {
+    throw new Error(
+      `SimpleFIN error (${res.error_code}): ${res.reason || res.error_code}`,
+    );
+  }
+  if (res?.error) {
+    throw new Error(`SimpleFIN error: ${res.reason || res.error}`);
+  }
+
+  return Array.isArray(res?.accounts) ? res.accounts : [];
+}
+
+async function loadAccountLinkRows(
+  actualApi: BudgetApi,
+): Promise<AccountLinkRow[]> {
+  const res = (await actualApi.aqlQuery(
+    actualApi
+      .q('accounts')
+      .select([
+        'id',
+        'name',
+        'account_id',
+        'account_sync_source',
+        'offbudget',
+        'closed',
+      ]),
+  )) as AqlResult<AccountLinkRow>;
+  return res?.data ?? [];
 }
 
 export function registerManagementWriteTools(
@@ -527,6 +685,271 @@ export function registerManagementWriteTools(
                 deleted: true,
                 account_id: target.id,
                 account_name: target.name,
+              },
+              meta,
+            );
+          },
+          { mutates: true },
+        );
+      } catch (err) {
+        return toErrorContent(err);
+      }
+    },
+  );
+
+  // link_simplefin_account
+  server.registerTool(
+    'link_simplefin_account',
+    {
+      title: 'Link SimpleFIN Account',
+      description:
+        'Links a SimpleFIN Bridge bank or credit card feed to either an existing NO Finances account (via `target_account`) or creates a brand-new linked account in one step, then runs an initial bank sync to pull transactions and set the opening balance. Call `list_simplefin_accounts` first to discover `simplefin_account_id`.',
+      inputSchema: {
+        simplefin_account_id: z
+          .string()
+          .min(1)
+          .describe(
+            'The SimpleFIN account ID returned by `list_simplefin_accounts`.',
+          ),
+        target_account: z
+          .string()
+          .optional()
+          .describe(
+            'Optional existing NO Finances account name or ID to attach this SimpleFIN feed to. Omit to create a brand-new linked account.',
+          ),
+        name: z
+          .string()
+          .optional()
+          .describe(
+            'Optional display name to set on the newly created or linked account. Omit to keep the existing account name (or SimpleFIN name for new accounts).',
+          ),
+        offbudget: z
+          .boolean()
+          .optional()
+          .describe(
+            'For newly created accounts only: true for off-budget tracking accounts (investments, loans, property), false for on-budget checking/savings/cards (default: false).',
+          ),
+        csp_account_type: CSP_ACCOUNT_TYPE_SCHEMA.optional().describe(
+          'Optional CSP Net Worth classification (`assets`, `investments`, `savings`, `debt`, or `auto`).',
+        ),
+        starting_date: z
+          .string()
+          .optional()
+          .describe(
+            'Optional YYYY-MM-DD start date for the initial transaction import.',
+          ),
+        starting_balance: z
+          .number()
+          .optional()
+          .describe(
+            'Optional custom starting balance in major currency units (e.g. -155.95 for $155.95 owed). Omit to let Actual compute the opening balance automatically from SimpleFIN.',
+          ),
+        budget_id: budgetIdSchema,
+      },
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: false,
+        openWorldHint: true,
+      },
+    },
+    async ({
+      simplefin_account_id,
+      target_account,
+      name,
+      offbudget = false,
+      csp_account_type,
+      starting_date,
+      starting_balance,
+      budget_id,
+    }) => {
+      try {
+        if (starting_date !== undefined && !isValidDate(starting_date)) {
+          throw new Error(
+            `Invalid starting_date "${starting_date}". Expected YYYY-MM-DD.`,
+          );
+        }
+
+        const auth = resolveAuthForBudget(context, budget_id);
+        return await runner.withBudget(
+          auth,
+          async (actualApi, meta) => {
+            const trimmedSfId = simplefin_account_id.trim();
+            const [sfAccounts, accounts, linkRows] = await Promise.all([
+              fetchSimpleFinAccounts(actualApi),
+              actualApi.getAccounts(),
+              loadAccountLinkRows(actualApi),
+            ]);
+
+            const sfAccount = sfAccounts.find(a => a.id === trimmedSfId);
+            if (!sfAccount) {
+              const available = sfAccounts
+                .map(
+                  a =>
+                    `${a.name}${a.org?.name ? ` (${a.org.name})` : ''} [${a.id}]`,
+                )
+                .join(', ');
+              throw new Error(
+                `SimpleFIN account "${trimmedSfId}" not found. Available SimpleFIN accounts: ${available || 'none'}`,
+              );
+            }
+
+            const alreadyLinkedRow = linkRows.find(
+              row => row.account_id === sfAccount.id,
+            );
+            if (alreadyLinkedRow) {
+              throw new Error(
+                `SimpleFIN account "${sfAccount.name}" (${sfAccount.id}) is already linked to "${alreadyLinkedRow.name}" (${alreadyLinkedRow.id}). Call unlink_account on that account first if you want to relink it.`,
+              );
+            }
+
+            let targetAcct: (typeof accounts)[number] | undefined;
+            if (target_account !== undefined) {
+              targetAcct = resolveNamedEntity(
+                accounts,
+                target_account,
+                'account',
+              );
+              const existingTargetLink = linkRows.find(
+                row => row.id === targetAcct?.id,
+              );
+              if (existingTargetLink?.account_id) {
+                throw new Error(
+                  `Account "${targetAcct.name}" (${targetAcct.id}) is already linked to another bank sync feed (${existingTargetLink.account_id}). Call unlink_account first before relinking.`,
+                );
+              }
+            }
+
+            const preLinkIds = new Set(accounts.map(a => a.id));
+            const sfBalance = parseSimpleFinBalance(sfAccount.balance) ?? 0;
+
+            await actualApi.linkSimpleFinAccount({
+              externalAccount: {
+                account_id: sfAccount.id,
+                name: sfAccount.name,
+                institution: sfAccount.org?.name,
+                orgDomain: sfAccount.org?.domain,
+                orgId: sfAccount.org?.id,
+                balance: sfBalance,
+              },
+              ...(targetAcct ? { upgradingId: targetAcct.id } : {}),
+              offBudget: offbudget,
+              ...(starting_date !== undefined
+                ? { startingDate: starting_date }
+                : {}),
+              ...(starting_balance !== undefined
+                ? { startingBalance: amountToCents(starting_balance) }
+                : {}),
+              ...(csp_account_type !== undefined
+                ? { cspAccountType: csp_account_type }
+                : {}),
+            });
+
+            let linkedId = targetAcct?.id ?? null;
+            let linkedName = targetAcct?.name ?? sfAccount.name;
+            let linkedOffbudget = targetAcct
+              ? Boolean(targetAcct.offbudget)
+              : offbudget;
+
+            if (!linkedId) {
+              const [updatedRows, updatedAccounts] = await Promise.all([
+                loadAccountLinkRows(actualApi),
+                actualApi.getAccounts(),
+              ]);
+              const matchedRow = updatedRows.find(
+                row => row.account_id === sfAccount.id,
+              );
+              const matchedAcct =
+                (matchedRow
+                  ? updatedAccounts.find(a => a.id === matchedRow.id)
+                  : undefined) ??
+                updatedAccounts.find(a => !preLinkIds.has(a.id));
+              if (matchedAcct) {
+                linkedId = matchedAcct.id;
+                linkedName = matchedAcct.name;
+                linkedOffbudget = Boolean(matchedAcct.offbudget);
+              } else if (matchedRow) {
+                linkedId = matchedRow.id;
+                linkedName = matchedRow.name;
+                linkedOffbudget = Boolean(matchedRow.offbudget);
+              }
+            }
+
+            const desiredName = name?.trim();
+            if (linkedId && desiredName && desiredName !== linkedName) {
+              await actualApi.updateAccount(linkedId, { name: desiredName });
+              linkedName = desiredName;
+            }
+
+            if (linkedId && targetAcct && csp_account_type === 'auto') {
+              await updateCspAccountTypePref(actualApi, linkedId, 'auto');
+            }
+
+            const balanceCents = linkedId
+              ? await actualApi.getAccountBalance(linkedId)
+              : null;
+
+            return toJsonContent(
+              {
+                linked: true,
+                created_new_account: !targetAcct,
+                account: {
+                  id: linkedId,
+                  name: linkedName,
+                  offbudget: linkedOffbudget,
+                  balance:
+                    balanceCents !== null ? centsToAmount(balanceCents) : null,
+                  csp_type:
+                    csp_account_type === 'auto'
+                      ? null
+                      : (csp_account_type ?? null),
+                  sync_source: 'simpleFin',
+                  simplefin_account_id: sfAccount.id,
+                  institution: sfAccount.org?.name ?? null,
+                },
+              },
+              meta,
+            );
+          },
+          { mutates: true },
+        );
+      } catch (err) {
+        return toErrorContent(err);
+      }
+    },
+  );
+
+  // unlink_account
+  server.registerTool(
+    'unlink_account',
+    {
+      title: 'Unlink Bank Sync Account',
+      description:
+        'Unlinks a NO Finances account from bank sync (SimpleFIN, GoCardless, etc.). Existing transactions and balances are preserved; future bank syncs will skip this account.',
+      inputSchema: {
+        account: z
+          .string()
+          .describe('Account ID or exact name to unlink from bank sync.'),
+        budget_id: budgetIdSchema,
+      },
+      annotations: WRITE_IDEMPOTENT_ANNOTATIONS,
+    },
+    async ({ account, budget_id }) => {
+      try {
+        const auth = resolveAuthForBudget(context, budget_id);
+        return await runner.withBudget(
+          auth,
+          async (actualApi, meta) => {
+            const accounts = await actualApi.getAccounts();
+            const target = resolveNamedEntity(accounts, account, 'account');
+            await actualApi.unlinkAccount(target.id);
+            return toJsonContent(
+              {
+                unlinked: true,
+                account: {
+                  id: target.id,
+                  name: target.name,
+                },
               },
               meta,
             );

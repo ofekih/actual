@@ -21,6 +21,7 @@ import type {
   ImportTransactionEntity,
   NoteEntity,
   RuleEntity,
+  SyncServerSimpleFinAccount,
   TransactionEntity,
 } from '@actual-app/core/types/models';
 import type { SyncedPrefs } from '@actual-app/core/types/prefs';
@@ -268,6 +269,29 @@ export function reopenAccount(id: APIAccountEntity['id']) {
 
 export function deleteAccount(id: APIAccountEntity['id']) {
   return send('api/account-delete', { id });
+}
+
+export function getSimpleFinStatus() {
+  return send('simplefin-status');
+}
+
+export function getSimpleFinAccounts() {
+  return send('simplefin-accounts');
+}
+
+export function linkSimpleFinAccount(params: {
+  externalAccount: SyncServerSimpleFinAccount;
+  upgradingId?: APIAccountEntity['id'];
+  offBudget?: boolean;
+  startingDate?: string;
+  startingBalance?: number;
+  cspAccountType?: string;
+}) {
+  return send('simplefin-accounts-link', params);
+}
+
+export function unlinkAccount(id: APIAccountEntity['id']) {
+  return send('account-unlink', { id });
 }
 
 export function getAccountBalance(id: APIAccountEntity['id'], cutoff?: Date) {

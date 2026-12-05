@@ -206,6 +206,46 @@ function createFakeRunner() {
     { id: 'budget-2026-03', note: 'March CSP looks on track' },
   ];
 
+  const accounts = [
+    {
+      id: 'acc-checking',
+      name: 'Checking',
+      offbudget: false,
+      closed: false,
+      account_id: 'sf-checking-1',
+      account_sync_source: 'simpleFin',
+    },
+    {
+      id: 'acc-vanguard',
+      name: 'Vanguard',
+      offbudget: true,
+      closed: false,
+      account_id: null as string | null,
+      account_sync_source: null as string | null,
+    },
+  ];
+
+  const simpleFinAccounts = [
+    {
+      id: 'sf-checking-1',
+      name: 'Chase Checking',
+      balance: '4500.00',
+      org: { id: 'org-chase', name: 'Chase', domain: 'chase.com' },
+    },
+    {
+      id: 'sf-target-2472',
+      name: 'Target Circle Card (2472)',
+      balance: '-155.95',
+      org: { id: 'org-target', name: 'TD Bank / Target', domain: 'target.com' },
+    },
+    {
+      id: 'sf-vanguard-1',
+      name: 'Vanguard Brokerage',
+      balance: '25000.00',
+      org: { id: 'org-vanguard', name: 'Vanguard', domain: 'vanguard.com' },
+    },
+  ];
+
   const fakeApi = {
     q: createFakeQueryBuilder,
     getBudgetMonths: async () => ['2026-01', '2026-02', '2026-03'],
@@ -222,12 +262,15 @@ function createFakeRunner() {
       totalBalance: 300000,
       categoryGroups: [],
     }),
-    getAccounts: async () => [
-      { id: 'acc-checking', name: 'Checking', offbudget: false, closed: false },
-      { id: 'acc-vanguard', name: 'Vanguard', offbudget: true, closed: false },
-    ],
+    getAccounts: async () =>
+      accounts.map(({ id, name, offbudget, closed }) => ({
+        id,
+        name,
+        offbudget,
+        closed,
+      })),
     getAccountBalance: async (id: string) =>
-      id === 'acc-checking' ? 450000 : 2500000,
+      id === 'acc-checking' ? 450000 : id === 'acc-vanguard' ? 2500000 : -15595,
     getCategories: async () => [
       { id: 'cat-shopping', name: 'Shopping', group_id: 'grp-fun' },
       { id: 'cat-rent', name: 'Rent', group_id: 'grp-bills' },
@@ -413,6 +456,51 @@ function createFakeRunner() {
     deleteAccount: async (id: string) => {
       mutations.push({ op: 'deleteAccount', args: [id] });
     },
+    getSimpleFinStatus: async () => ({ configured: true }),
+    getSimpleFinAccounts: async () => ({ accounts: [...simpleFinAccounts] }),
+    linkSimpleFinAccount: async (params: {
+      externalAccount: {
+        account_id: string;
+        name: string;
+        institution?: string;
+        orgDomain?: string;
+        orgId?: string;
+        balance: number;
+      };
+      upgradingId?: string;
+      offBudget?: boolean;
+      startingDate?: string;
+      startingBalance?: number;
+      cspAccountType?: string;
+    }) => {
+      mutations.push({ op: 'linkSimpleFinAccount', args: [params] });
+      if (params.upgradingId) {
+        const existing = accounts.find(a => a.id === params.upgradingId);
+        if (existing) {
+          existing.account_id = params.externalAccount.account_id;
+          existing.account_sync_source = 'simpleFin';
+        }
+      } else {
+        accounts.push({
+          id: 'acc-sf-linked-1',
+          name: params.externalAccount.name,
+          offbudget: Boolean(params.offBudget),
+          closed: false,
+          account_id: params.externalAccount.account_id,
+          account_sync_source: 'simpleFin',
+        });
+      }
+      return 'ok';
+    },
+    unlinkAccount: async (id: string) => {
+      mutations.push({ op: 'unlinkAccount', args: [id] });
+      const existing = accounts.find(a => a.id === id);
+      if (existing) {
+        existing.account_id = null;
+        existing.account_sync_source = null;
+      }
+      return 'ok';
+    },
     deleteTransaction: async (id: string) => {
       mutations.push({ op: 'deleteTransaction', args: [id] });
     },
@@ -523,6 +611,9 @@ function createFakeRunner() {
       if (state.table === 'notes') {
         return { data: [...notes] };
       }
+      if (state.table === 'accounts') {
+        return { data: accounts.map(a => ({ ...a })) };
+      }
 
       const filter = (state.filter ?? {}) as Record<string, unknown>;
       const dateFilter = filter.date as
@@ -622,7 +713,7 @@ describe('MCP tools', () => {
     return { client, server, mutations, mutatesFlags };
   }
 
-  it('registers all 18 read-only tools, 4 prompts, and 2 MCP App UI resources when enableWrite=false', async () => {
+  it('registers all 19 read-only tools, 4 prompts, and 2 MCP App UI resources when enableWrite=false', async () => {
     const { client, server } = await createConnectedClient(false);
     const { tools } = await client.listTools();
 
@@ -641,6 +732,7 @@ describe('MCP tools', () => {
       'list_payees',
       'list_rules',
       'list_schedules',
+      'list_simplefin_accounts',
       'list_tags',
       'list_uncategorized_transactions',
       'run_aql_query',
@@ -843,11 +935,11 @@ describe('MCP tools', () => {
     await server.close();
   });
 
-  it('registers all 41 tools when enableWrite=true and executes write tools with mutates=true', async () => {
+  it('registers all 44 tools when enableWrite=true and executes write tools with mutates=true', async () => {
     const { client, server, mutations, mutatesFlags } =
       await createConnectedClient(true);
     const { tools } = await client.listTools();
-    expect(tools).toHaveLength(41);
+    expect(tools).toHaveLength(44);
     expect(client.getInstructions()).toContain('Write access is ENABLED');
     expect(client.getInstructions()).toContain('Nicole & Ofek Gila');
 
@@ -1210,6 +1302,139 @@ describe('MCP tools', () => {
     expect(mutations.at(-1)).toEqual({
       op: 'updateTag',
       args: ['tag-1', { color: '#3ab58d' }],
+    });
+
+    await client.close();
+    await server.close();
+  });
+
+  it('discovers, links (existing & new), guards duplicates, and unlinks SimpleFIN accounts', async () => {
+    const { client, server, mutations } = await createConnectedClient(true);
+
+    // 1. list_simplefin_accounts shows linked vs unlinked accounts
+    const allRes = await client.callTool({
+      name: 'list_simplefin_accounts',
+      arguments: {},
+    });
+    expect(allRes.isError).not.toBe(true);
+    const allJson = JSON.parse(
+      (allRes.content as Array<{ text: string }>)[0].text,
+    );
+    expect(allJson.total_simplefin_accounts).toBe(3);
+    expect(allJson.unlinked_count).toBe(2);
+    expect(allJson.accounts[0]).toMatchObject({
+      simplefin_account_id: 'sf-checking-1',
+      already_linked: true,
+      linked_account_id: 'acc-checking',
+      linked_account_name: 'Checking',
+    });
+
+    const unlinkedRes = await client.callTool({
+      name: 'list_simplefin_accounts',
+      arguments: { include_already_linked: false },
+    });
+    const unlinkedJson = JSON.parse(
+      (unlinkedRes.content as Array<{ text: string }>)[0].text,
+    );
+    expect(unlinkedJson.returned).toBe(2);
+    expect(
+      unlinkedJson.accounts.map(
+        (a: { simplefin_account_id: string }) => a.simplefin_account_id,
+      ),
+    ).toEqual(['sf-target-2472', 'sf-vanguard-1']);
+
+    // 2. link_simplefin_account attaches to an existing account via target_account
+    const linkExistingRes = await client.callTool({
+      name: 'link_simplefin_account',
+      arguments: {
+        simplefin_account_id: 'sf-vanguard-1',
+        target_account: 'Vanguard',
+      },
+    });
+    expect(linkExistingRes.isError).not.toBe(true);
+    const linkExistingJson = JSON.parse(
+      (linkExistingRes.content as Array<{ text: string }>)[0].text,
+    );
+    expect(linkExistingJson).toMatchObject({
+      linked: true,
+      created_new_account: false,
+      account: {
+        id: 'acc-vanguard',
+        name: 'Vanguard',
+        sync_source: 'simpleFin',
+        simplefin_account_id: 'sf-vanguard-1',
+      },
+    });
+    expect(mutations.at(-1)).toEqual({
+      op: 'linkSimpleFinAccount',
+      args: [
+        {
+          externalAccount: {
+            account_id: 'sf-vanguard-1',
+            name: 'Vanguard Brokerage',
+            institution: 'Vanguard',
+            orgDomain: 'vanguard.com',
+            orgId: 'org-vanguard',
+            balance: 25000,
+          },
+          upgradingId: 'acc-vanguard',
+          offBudget: false,
+        },
+      ],
+    });
+
+    // 3. link_simplefin_account creates a brand-new linked account with custom name & CSP type
+    const linkNewRes = await client.callTool({
+      name: 'link_simplefin_account',
+      arguments: {
+        simplefin_account_id: 'sf-target-2472',
+        name: 'Target Circle Card (2472) - Joint',
+        offbudget: false,
+        csp_account_type: 'debt',
+        starting_date: '2026-03-01',
+        starting_balance: -155.95,
+      },
+    });
+    expect(linkNewRes.isError).not.toBe(true);
+    const linkNewJson = JSON.parse(
+      (linkNewRes.content as Array<{ text: string }>)[0].text,
+    );
+    expect(linkNewJson).toMatchObject({
+      linked: true,
+      created_new_account: true,
+      account: {
+        id: 'acc-sf-linked-1',
+        name: 'Target Circle Card (2472) - Joint',
+        csp_type: 'debt',
+        sync_source: 'simpleFin',
+        simplefin_account_id: 'sf-target-2472',
+        institution: 'TD Bank / Target',
+      },
+    });
+    expect(mutations).toContainEqual({
+      op: 'updateAccount',
+      args: ['acc-sf-linked-1', { name: 'Target Circle Card (2472) - Joint' }],
+    });
+
+    // 4. Rejects linking an already-linked SimpleFIN account
+    const dupRes = await client.callTool({
+      name: 'link_simplefin_account',
+      arguments: { simplefin_account_id: 'sf-checking-1' },
+    });
+    expect(dupRes.isError).toBe(true);
+    expect((dupRes.content as Array<{ text: string }>)[0].text).toContain(
+      'already linked',
+    );
+
+    // 5. unlink_account disconnects the account cleanly
+    const unlinkRes = await client.callTool({
+      name: 'unlink_account',
+      arguments: { account: 'Vanguard' },
+    });
+    expect(unlinkRes.isError).not.toBe(true);
+    expect(mutations.at(-1)).toEqual({
+      op: 'unlinkAccount',
+      args: ['acc-vanguard'],
     });
 
     await client.close();
