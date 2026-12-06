@@ -58,6 +58,7 @@ const CODE_TTL_SECONDS = 5 * 60; // 5 minutes
 const NONCE_TTL_SECONDS = 15 * 60; // 15 minutes
 const ACCESS_TOKEN_TTL_SECONDS = 60 * 60; // 1 hour
 const REFRESH_TOKEN_TTL_SECONDS = 90 * 24 * 60 * 60; // 90 days
+const REFRESH_GRACE_WINDOW_SECONDS = 60; // 60s idempotent window for parallel refresh calls
 const MAX_CIMD_BYTES = 64 * 1024;
 
 let tablesInitialized = false;
@@ -109,6 +110,18 @@ export function ensureMcpOAuthTables(): void {
       access_expires_at INTEGER NOT NULL,
       refresh_expires_at INTEGER NOT NULL,
       created_at INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS mcp_oauth_refresh_grace (
+      old_refresh_token_hash TEXT PRIMARY KEY NOT NULL,
+      client_id TEXT NOT NULL,
+      token_id TEXT NOT NULL,
+      new_access_token TEXT NOT NULL,
+      new_refresh_token TEXT NOT NULL,
+      new_refresh_token_hash TEXT NOT NULL,
+      expires_in INTEGER NOT NULL,
+      scope TEXT NOT NULL,
+      actual_session_token TEXT NOT NULL,
+      grace_expires_at INTEGER NOT NULL
     );
     CREATE TABLE IF NOT EXISTS mcp_oauth_nonces (
       nonce_hash TEXT PRIMARY KEY NOT NULL,
@@ -560,7 +573,12 @@ export function rotateRefreshToken(
   if (!refreshToken) return null;
   ensureMcpOAuthTables();
   const db = getAccountDb();
+  const now = nowSeconds();
   const hash = sha256Hex(refreshToken);
+
+  db.mutate('DELETE FROM mcp_oauth_refresh_grace WHERE grace_expires_at <= ?', [
+    now,
+  ]);
 
   const row:
     | {
@@ -580,9 +598,60 @@ export function rotateRefreshToken(
     [hash],
   );
 
-  if (!row) return null;
+  if (!row) {
+    // Allow concurrent/parallel MCP tool calls racing on token expiry to
+    // idempotently receive the freshly rotated token pair within the grace window.
+    const grace:
+      | {
+          client_id: string;
+          token_id: string;
+          new_access_token: string;
+          new_refresh_token: string;
+          new_refresh_token_hash: string;
+          expires_in: number;
+          scope: string;
+          actual_session_token: string;
+          grace_expires_at: number;
+        }
+      | undefined = db.first(
+      'SELECT * FROM mcp_oauth_refresh_grace WHERE old_refresh_token_hash = ?',
+      [hash],
+    );
+
+    if (
+      !grace ||
+      grace.client_id !== clientId ||
+      grace.grace_expires_at <= now
+    ) {
+      return null;
+    }
+
+    const stillActive: { token_id: string | null } | undefined = db.first(
+      'SELECT token_id FROM mcp_oauth_tokens WHERE refresh_token_hash = ?',
+      [grace.new_refresh_token_hash],
+    );
+    if (
+      !stillActive ||
+      !isActualSessionStillValid(grace.actual_session_token)
+    ) {
+      db.mutate(
+        'DELETE FROM mcp_oauth_refresh_grace WHERE old_refresh_token_hash = ?',
+        [hash],
+      );
+      return null;
+    }
+
+    return {
+      id: grace.token_id,
+      accessToken: grace.new_access_token,
+      refreshToken: grace.new_refresh_token,
+      expiresIn: grace.expires_in,
+      scope: grace.scope,
+    };
+  }
+
   if (row.client_id !== clientId) return null;
-  if (row.refresh_expires_at <= nowSeconds()) {
+  if (row.refresh_expires_at <= now) {
     db.mutate('DELETE FROM mcp_oauth_tokens WHERE refresh_token_hash = ?', [
       hash,
     ]);
@@ -598,8 +667,13 @@ export function rotateRefreshToken(
   db.mutate('DELETE FROM mcp_oauth_tokens WHERE refresh_token_hash = ?', [
     hash,
   ]);
+  // Rotating again immediately invalidates any grandparent grace entry.
+  db.mutate(
+    'DELETE FROM mcp_oauth_refresh_grace WHERE new_refresh_token_hash = ?',
+    [hash],
+  );
 
-  return issueTokenPair({
+  const next = issueTokenPair({
     clientId: row.client_id,
     clientName: row.client_name,
     scope: row.scope,
@@ -609,14 +683,39 @@ export function rotateRefreshToken(
     syncId: row.sync_id,
     tokenId: row.token_id,
   });
+
+  db.mutate(
+    `INSERT OR REPLACE INTO mcp_oauth_refresh_grace
+       (old_refresh_token_hash, client_id, token_id, new_access_token, new_refresh_token, new_refresh_token_hash, expires_in, scope, actual_session_token, grace_expires_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      hash,
+      row.client_id,
+      next.id,
+      next.accessToken,
+      next.refreshToken,
+      sha256Hex(next.refreshToken),
+      next.expiresIn,
+      next.scope,
+      row.actual_session_token,
+      now + REFRESH_GRACE_WINDOW_SECONDS,
+    ],
+  );
+
+  return next;
 }
 
 export function revokeToken(token: string): void {
   if (!token) return;
   ensureMcpOAuthTables();
   const hash = sha256Hex(token);
-  getAccountDb().mutate(
+  const db = getAccountDb();
+  db.mutate(
     'DELETE FROM mcp_oauth_tokens WHERE access_token_hash = ? OR refresh_token_hash = ?',
+    [hash, hash],
+  );
+  db.mutate(
+    'DELETE FROM mcp_oauth_refresh_grace WHERE old_refresh_token_hash = ? OR new_refresh_token_hash = ?',
     [hash, hash],
   );
 }
@@ -691,11 +790,15 @@ export function revokeUserMcpConnection(
 ): boolean {
   if (!connectionId) return false;
   ensureMcpOAuthTables();
-  const result = getAccountDb().mutate(
+  const db = getAccountDb();
+  const result = db.mutate(
     `DELETE FROM mcp_oauth_tokens
      WHERE user_id = ? AND (token_id = ? OR substr(access_token_hash, 1, 24) = ?)`,
     [userId, connectionId, connectionId],
   );
+  db.mutate('DELETE FROM mcp_oauth_refresh_grace WHERE token_id = ?', [
+    connectionId,
+  ]);
   return Boolean(result?.changes && result.changes > 0);
 }
 

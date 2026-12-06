@@ -333,9 +333,10 @@ describe('MCP OAuth 2.1 and discovery endpoints', () => {
       .set('Accept', 'application/json, text/event-stream')
       .send({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} });
     expect(readToolsList.status).toBe(200);
-    expect(readToolsList.body.result.tools).toHaveLength(19);
+    expect(readToolsList.body.result.tools).toHaveLength(22);
 
-    // 8. Refresh token rotates token pair and invalidates old refresh token
+    // 8. Refresh token rotates token pair, tolerates concurrent reuse in grace window,
+    //    and invalidates grandparent refresh token once rotated again
     const refreshed = await request(app)
       .post('/mcp/oauth/token')
       .type('form')
@@ -347,7 +348,8 @@ describe('MCP OAuth 2.1 and discovery endpoints', () => {
     expect(refreshed.status).toBe(200);
     expect(refreshed.body.access_token).not.toBe(tokenRes.body.access_token);
 
-    const reuseOldRefresh = await request(app)
+    // Parallel call racing with the same refresh token gets the freshly rotated pair idempotently
+    const concurrentRetry = await request(app)
       .post('/mcp/oauth/token')
       .type('form')
       .send({
@@ -355,13 +357,41 @@ describe('MCP OAuth 2.1 and discovery endpoints', () => {
         client_id: clientId,
         refresh_token: tokenRes.body.refresh_token,
       });
-    expect(reuseOldRefresh.status).toBe(400);
+    expect(concurrentRetry.status).toBe(200);
+    expect(concurrentRetry.body.access_token).toBe(refreshed.body.access_token);
+    expect(concurrentRetry.body.refresh_token).toBe(
+      refreshed.body.refresh_token,
+    );
+
+    // Rotating a second time invalidates the grandparent refresh token immediately
+    const refreshedAgain = await request(app)
+      .post('/mcp/oauth/token')
+      .type('form')
+      .send({
+        grant_type: 'refresh_token',
+        client_id: clientId,
+        refresh_token: refreshed.body.refresh_token,
+      });
+    expect(refreshedAgain.status).toBe(200);
+    expect(refreshedAgain.body.access_token).not.toBe(
+      refreshed.body.access_token,
+    );
+
+    const reuseGrandparentRefresh = await request(app)
+      .post('/mcp/oauth/token')
+      .type('form')
+      .send({
+        grant_type: 'refresh_token',
+        client_id: clientId,
+        refresh_token: tokenRes.body.refresh_token,
+      });
+    expect(reuseGrandparentRefresh.status).toBe(400);
 
     // 9. Changing the Actual password automatically invalidates active MCP tokens
     await changePassword('new-password-456', testPassword);
     const afterPwChange = await request(app)
       .post('/mcp')
-      .set('Authorization', `Bearer ${refreshed.body.access_token}`)
+      .set('Authorization', `Bearer ${refreshedAgain.body.access_token}`)
       .set('Accept', 'application/json, text/event-stream')
       .send({
         jsonrpc: '2.0',
@@ -428,14 +458,14 @@ describe('MCP OAuth 2.1 and discovery endpoints', () => {
     expect(tokenRes.status).toBe(200);
     expect(tokenRes.body.scope).toBe('mcp:read mcp:write');
 
-    // Write-scoped token exposes all 44 tools
+    // Write-scoped token exposes all 50 tools
     const toolsRes = await request(app)
       .post('/mcp')
       .set('Authorization', `Bearer ${tokenRes.body.access_token}`)
       .set('Accept', 'application/json, text/event-stream')
       .send({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} });
     expect(toolsRes.status).toBe(200);
-    expect(toolsRes.body.result.tools).toHaveLength(44);
+    expect(toolsRes.body.result.tools).toHaveLength(50);
 
     // Session-authenticated GET /mcp/clients lists the connected client
     const login = await loginWithPassword(testPassword);

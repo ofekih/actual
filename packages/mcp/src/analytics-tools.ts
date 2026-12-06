@@ -447,17 +447,57 @@ export function registerAnalyticsTools(
           }
 
           const userBirthDate =
-            typeof prefsRecord['csp-user-birth-date'] === 'string'
-              ? prefsRecord['csp-user-birth-date']
+            typeof prefsRecord['csp-user-birth-date'] === 'string' &&
+            prefsRecord['csp-user-birth-date'].trim()
+              ? prefsRecord['csp-user-birth-date'].trim()
               : undefined;
           const spouseBirthDate =
-            typeof prefsRecord['csp-spouse-birth-date'] === 'string'
-              ? prefsRecord['csp-spouse-birth-date']
+            typeof prefsRecord['csp-spouse-birth-date'] === 'string' &&
+            prefsRecord['csp-spouse-birth-date'].trim()
+              ? prefsRecord['csp-spouse-birth-date'].trim()
               : undefined;
           const spouseName =
-            typeof prefsRecord['csp-spouse-name'] === 'string'
-              ? prefsRecord['csp-spouse-name']
+            typeof prefsRecord['csp-spouse-name'] === 'string' &&
+            prefsRecord['csp-spouse-name'].trim()
+              ? prefsRecord['csp-spouse-name'].trim()
               : undefined;
+
+          const mcRecord =
+            monteCarloConfig && typeof monteCarloConfig === 'object'
+              ? (monteCarloConfig as Record<string, unknown>)
+              : null;
+
+          const parseBirthYear = (val: unknown): number | null => {
+            if (typeof val === 'number' && Number.isFinite(val) && val > 1900) {
+              return Math.trunc(val);
+            }
+            if (typeof val === 'string' && /^\d{4}/.test(val.trim())) {
+              const n = Number(val.trim().slice(0, 4));
+              return Number.isFinite(n) && n > 1900 ? n : null;
+            }
+            return null;
+          };
+
+          const userBirthYear =
+            parseBirthYear(userBirthDate) ??
+            parseBirthYear(prefsRecord['csp-user-birth-year']) ??
+            parseBirthYear(mcRecord?.userBirthYear);
+          const spouseBirthYear =
+            parseBirthYear(spouseBirthDate) ??
+            parseBirthYear(prefsRecord['csp-spouse-birth-year']) ??
+            parseBirthYear(mcRecord?.spouseBirthYear);
+
+          const currentCalendarYear = new Date().getFullYear();
+          const userAge =
+            calculateAgeYears(userBirthDate) ??
+            (userBirthYear !== null
+              ? currentCalendarYear - userBirthYear
+              : null);
+          const spouseAge =
+            calculateAgeYears(spouseBirthDate) ??
+            (spouseBirthYear !== null
+              ? currentCalendarYear - spouseBirthYear
+              : null);
 
           const trailingLivingExpenses = centsToAmount(
             trailing12mFixedCents + trailing12mGuiltFreeCents,
@@ -469,10 +509,12 @@ export function registerAnalyticsTools(
               trailing_window: `${start12m} to ${curMonth}`,
               household: {
                 user_birth_date: userBirthDate ?? null,
-                user_age: calculateAgeYears(userBirthDate),
+                user_birth_year: userBirthYear,
+                user_age: userAge,
                 spouse_name: spouseName ?? null,
                 spouse_birth_date: spouseBirthDate ?? null,
-                spouse_age: calculateAgeYears(spouseBirthDate),
+                spouse_birth_year: spouseBirthYear,
+                spouse_age: spouseAge,
               },
               portfolio: {
                 investments_total: netWorth.investments,

@@ -27,6 +27,10 @@ import {
 } from './management-tools';
 import { registerMcpPrompts } from './prompts';
 import {
+  registerHealthAndRetirementWriteTools,
+  registerHealthAndSimulationReadTools,
+} from './retirement-and-health-tools';
+import {
   budgetIdSchema,
   loadLookupMaps,
   parseCspAccountTypes,
@@ -1560,14 +1564,16 @@ export function createActualMcpServer(
     },
   );
 
-  // Read-only analytics & directory tools (CSP trends, retirement, uncategorized, recurring, notes, payees, tags)
+  // Read-only analytics, directory, health & headless simulation tools
   registerAnalyticsTools(server, runner, context);
   registerExtraReadTools(server, runner, context);
+  registerHealthAndSimulationReadTools(server, runner, context);
 
   // Opt-in write tools (enabled only when OAuth scope includes `mcp:write` or config enables write)
   if (enableWrite) {
     registerWriteTools(server, runner, context);
     registerManagementWriteTools(server, runner, context);
+    registerHealthAndRetirementWriteTools(server, runner, context);
   }
 
   // Reusable MCP workflow prompts & interactive MCP App UI resources

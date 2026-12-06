@@ -14,7 +14,7 @@
     "outDir": "dist",
     "tsBuildInfoFile": "@types/.tsbuildinfo"
   },
-  "references": [{ "path": "../api" }],
+  "references": [{ "path": "../api" }, { "path": "../loot-core" }],
   "include": ["src/**/*"],
   "exclude": ["node_modules", "dist", "@types", "coverage"]
 }

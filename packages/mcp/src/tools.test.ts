@@ -206,6 +206,8 @@ function createFakeRunner() {
     { id: 'budget-2026-03', note: 'March CSP looks on track' },
   ];
 
+  const staleSyncIso = new Date(Date.now() - 10 * 86_400_000).toISOString();
+
   const accounts = [
     {
       id: 'acc-checking',
@@ -214,6 +216,9 @@ function createFakeRunner() {
       closed: false,
       account_id: 'sf-checking-1',
       account_sync_source: 'simpleFin',
+      last_sync: staleSyncIso,
+      bank_sync_status: null as string | null,
+      balance_current: 445000 as number | null,
     },
     {
       id: 'acc-vanguard',
@@ -222,6 +227,9 @@ function createFakeRunner() {
       closed: false,
       account_id: null as string | null,
       account_sync_source: null as string | null,
+      last_sync: null as string | null,
+      bank_sync_status: null as string | null,
+      balance_current: null as number | null,
     },
   ];
 
@@ -246,6 +254,67 @@ function createFakeRunner() {
     },
   ];
 
+  const preferences: Record<string, unknown> = {
+    defaultCurrencyCode: 'USD',
+    numberFormat: 'comma-dot',
+    'csp-account-types': JSON.stringify({
+      'acc-checking': 'savings',
+      'acc-vanguard': 'investments',
+    }),
+    'csp-user-birth-date': '1992-06-15',
+    'csp-monte-carlo-config': JSON.stringify({
+      retirementAge: 55,
+      expectedReturn: 0.07,
+      currentAge: 34,
+      targetAge: 85,
+      simulationCount: 500,
+      retirementYear: 2047,
+      userBirthYear: 1992,
+      spouseBirthYear: 1994,
+      pots: [
+        {
+          id: 'pot-vanguard',
+          name: 'Vanguard',
+          accountId: 'acc-vanguard',
+          startingBalance: 2000000, // stale $20,000 vs live $25,000
+          allocationPreset: 'equity-80',
+          allocationStocks: 0.8,
+          allocationBonds: 0.2,
+          allocationCash: 0,
+          expectedReturnMean: 0.065,
+          returnStdDev: 0.12,
+          withdrawalTaxRate: 0.15,
+          taxableFraction: 1,
+        },
+      ],
+      spendingPhases: [
+        {
+          id: 'phase-pre',
+          name: 'Pre-retirement',
+          fromAge: null,
+          annualWithdrawal: 0,
+        },
+        {
+          id: 'phase-ret',
+          name: 'Retirement',
+          fromAge: 55,
+          annualWithdrawal: 6000000, // $60,000/yr
+        },
+      ],
+      contributions: [
+        {
+          id: 'contrib-1',
+          name: 'Vanguard Monthly',
+          potId: 'pot-vanguard',
+          fromAge: 34,
+          toAge: 55,
+          annualAmount: 3600000, // $36,000/yr
+          adjustsWithInflation: true,
+        },
+      ],
+    }),
+  };
+
   const fakeApi = {
     q: createFakeQueryBuilder,
     getBudgetMonths: async () => ['2026-01', '2026-02', '2026-03'],
@@ -260,14 +329,30 @@ function createFakeRunner() {
       totalIncome: 500000,
       totalSpent: -200000,
       totalBalance: 300000,
-      categoryGroups: [],
+      categoryGroups: [
+        {
+          id: 'grp-sinking',
+          name: 'Sinking Funds',
+          is_income: false,
+          categories: [{ id: 'cat-taxes', name: 'Taxes', balance: 100000 }],
+        },
+        {
+          id: 'grp-everyday',
+          name: 'Everyday Expenses',
+          is_income: false,
+          categories: [
+            { id: 'cat-groceries', name: 'Groceries', balance: 25000 },
+          ],
+        },
+      ],
     }),
     getAccounts: async () =>
-      accounts.map(({ id, name, offbudget, closed }) => ({
+      accounts.map(({ id, name, offbudget, closed, balance_current }) => ({
         id,
         name,
         offbudget,
         closed,
+        balance_current,
       })),
     getAccountBalance: async (id: string) =>
       id === 'acc-checking' ? 450000 : id === 'acc-vanguard' ? 2500000 : -15595,
@@ -347,19 +432,7 @@ function createFakeRunner() {
       { id: 'payee-stream', name: 'Streaming Co' },
       { id: 'payee-coffee', name: 'Local Coffee' },
     ],
-    getPreferences: async () => ({
-      defaultCurrencyCode: 'USD',
-      numberFormat: 'comma-dot',
-      'csp-account-types': JSON.stringify({
-        'acc-checking': 'savings',
-        'acc-vanguard': 'investments',
-      }),
-      'csp-user-birth-date': '1992-06-15',
-      'csp-monte-carlo-config': JSON.stringify({
-        retirementAge: 55,
-        expectedReturn: 0.07,
-      }),
-    }),
+    getPreferences: async () => ({ ...preferences }),
     getSchedules: async () => [
       {
         id: 'sched-1',
@@ -429,6 +502,7 @@ function createFakeRunner() {
     ],
     setPreference: async (key: string, value: unknown) => {
       mutations.push({ op: 'setPreference', args: [key, value] });
+      preferences[key] = value;
     },
     createAccount: async (
       account: Record<string, unknown>,
@@ -488,6 +562,9 @@ function createFakeRunner() {
           closed: false,
           account_id: params.externalAccount.account_id,
           account_sync_source: 'simpleFin',
+          last_sync: new Date().toISOString(),
+          bank_sync_status: null,
+          balance_current: null,
         });
       }
       return 'ok';
@@ -713,7 +790,7 @@ describe('MCP tools', () => {
     return { client, server, mutations, mutatesFlags };
   }
 
-  it('registers all 19 read-only tools, 4 prompts, and 2 MCP App UI resources when enableWrite=false', async () => {
+  it('registers all 22 read-only tools, 4 prompts, and 2 MCP App UI resources when enableWrite=false', async () => {
     const { client, server } = await createConnectedClient(false);
     const { tools } = await client.listTools();
 
@@ -724,9 +801,11 @@ describe('MCP tools', () => {
       'get_category_notes',
       'get_csp_month',
       'get_csp_trends',
+      'get_liquidity_summary',
       'get_net_worth',
       'get_retirement_context',
       'get_spending_summary',
+      'get_sync_health',
       'list_accounts',
       'list_categories',
       'list_payees',
@@ -736,6 +815,7 @@ describe('MCP tools', () => {
       'list_tags',
       'list_uncategorized_transactions',
       'run_aql_query',
+      'run_retirement_simulation',
       'search_transactions',
     ]);
     for (const tool of tools) {
@@ -935,11 +1015,11 @@ describe('MCP tools', () => {
     await server.close();
   });
 
-  it('registers all 44 tools when enableWrite=true and executes write tools with mutates=true', async () => {
+  it('registers all 50 tools when enableWrite=true and executes write tools with mutates=true', async () => {
     const { client, server, mutations, mutatesFlags } =
       await createConnectedClient(true);
     const { tools } = await client.listTools();
-    expect(tools).toHaveLength(44);
+    expect(tools).toHaveLength(50);
     expect(client.getInstructions()).toContain('Write access is ENABLED');
     expect(client.getInstructions()).toContain('Nicole & Ofek Gila');
 
@@ -1435,6 +1515,227 @@ describe('MCP tools', () => {
     expect(mutations.at(-1)).toEqual({
       op: 'unlinkAccount',
       args: ['acc-vanguard'],
+    });
+
+    await client.close();
+    await server.close();
+  });
+
+  it('runs sync health, liquidity, balance reconciliation, headless Monte Carlo simulation, retirement config writes, and household profile updates', async () => {
+    const { client, server, mutations, mutatesFlags } =
+      await createConnectedClient(true);
+
+    // 1. get_sync_health detects stale linked account, balance drift, and unlinked account
+    const syncHealthRes = await client.callTool({
+      name: 'get_sync_health',
+      arguments: { stale_days: 3 },
+    });
+    expect(syncHealthRes.isError).not.toBe(true);
+    const syncHealth = JSON.parse(
+      (syncHealthRes.content as Array<{ text: string }>)[0].text,
+    );
+    expect(syncHealth.summary).toMatchObject({
+      total_accounts: 2,
+      linked_count: 1,
+      unlinked_count: 1,
+      stale_count: 1,
+      drift_count: 1,
+    });
+    const checkingHealth = syncHealth.accounts.find(
+      (a: { id: string }) => a.id === 'acc-checking',
+    );
+    expect(checkingHealth.status).toBe('stale');
+    expect(checkingHealth.balance_drift).toBe(50);
+
+    // 2. get_liquidity_summary separates gross cash, earmarked sinking funds, and runway
+    const liqRes = await client.callTool({
+      name: 'get_liquidity_summary',
+      arguments: { trailing_months: 3 },
+    });
+    expect(liqRes.isError).not.toBe(true);
+    const liq = JSON.parse((liqRes.content as Array<{ text: string }>)[0].text);
+    expect(liq.liquidity.gross_liquid_cash).toBe(4500);
+    expect(liq.liquidity.earmarked_sinking_funds_total).toBe(1000);
+    expect(liq.liquidity.unencumbered_emergency_cash).toBe(3500);
+
+    // 3. reconcile_account_balance dry_run does not mutate; apply posts exact delta
+    const recDryRes = await client.callTool({
+      name: 'reconcile_account_balance',
+      arguments: {
+        account: 'Vanguard',
+        target_balance: 27500,
+        date: '2026-03-25',
+        dry_run: true,
+      },
+    });
+    expect(recDryRes.isError).not.toBe(true);
+    const recDry = JSON.parse(
+      (recDryRes.content as Array<{ text: string }>)[0].text,
+    );
+    expect(recDry).toMatchObject({
+      adjusted: false,
+      dry_run: true,
+      current_balance: 25000,
+      target_balance: 27500,
+      delta: 2500,
+    });
+    expect(mutatesFlags.at(-1)).toBe(false);
+    expect(mutations).toHaveLength(0);
+
+    const recApplyRes = await client.callTool({
+      name: 'reconcile_account_balance',
+      arguments: {
+        account: 'Vanguard',
+        target_balance: 27500,
+        date: '2026-03-25',
+        dry_run: false,
+      },
+    });
+    expect(recApplyRes.isError).not.toBe(true);
+    expect(mutatesFlags.at(-1)).toBe(true);
+    expect(mutations.at(-1)).toEqual({
+      op: 'addTransactions',
+      args: [
+        'acc-vanguard',
+        [
+          expect.objectContaining({
+            date: '2026-03-25',
+            amount: 250000,
+            payee_name: 'Reconciliation Balance Adjustment',
+            cleared: true,
+          }),
+        ],
+      ],
+    });
+
+    // 4. run_retirement_simulation executes real Monte Carlo engine headlessly with live balances & what-if overrides
+    const simRes = await client.callTool({
+      name: 'run_retirement_simulation',
+      arguments: {
+        use_live_balances: true,
+        simulation_count: 250,
+        seed: 42,
+        overrides: {
+          retirement_age: 52,
+          global_allocation: { stocks: 1, bonds: 0, cash: 0 },
+          extra_lump_sums: [
+            { name: 'CA House Down Payment', age: 38, amount: 250000 },
+          ],
+        },
+      },
+    });
+    expect(simRes.isError).not.toBe(true);
+    const sim = JSON.parse((simRes.content as Array<{ text: string }>)[0].text);
+    expect(sim.used_saved_config).toBe(true);
+    expect(sim.assumptions.starting_portfolio_total).toBe(25000);
+    expect(sim.live_balance_adjustments).toEqual([
+      expect.objectContaining({
+        pot_id: 'pot-vanguard',
+        previous_balance: 20000,
+        live_balance: 25000,
+        delta: 5000,
+      }),
+    ]);
+    expect(sim.outcomes.success_rate_pct).toBeGreaterThanOrEqual(0);
+    expect(sim.outcomes.success_rate_pct).toBeLessThanOrEqual(100);
+    expect(sim.outcomes.terminal_percentiles.p50).toBeTypeOf('number');
+    expect(sim.milestones.length).toBeGreaterThan(2);
+
+    // 5. update_retirement_config dry_run preview + actual save with sync_pot_balances & pot/contribution upserts
+    const prevMutationCount = mutations.length;
+    const mcDryRes = await client.callTool({
+      name: 'update_retirement_config',
+      arguments: {
+        dry_run: true,
+        sync_pot_balances: true,
+        upsert_pots: [
+          {
+            id: 'pot-vanguard',
+            withdrawal_tax_rate: 0,
+            taxable_fraction: 0,
+            allocation_stocks: 1,
+            allocation_bonds: 0,
+            allocation_cash: 0,
+          },
+        ],
+      },
+    });
+    expect(mcDryRes.isError).not.toBe(true);
+    const mcDry = JSON.parse(
+      (mcDryRes.content as Array<{ text: string }>)[0].text,
+    );
+    expect(mcDry.saved).toBe(false);
+    expect(mcDry.dry_run).toBe(true);
+    expect(mcDry.pot_balance_sync_diffs).toHaveLength(1);
+    expect(mutations).toHaveLength(prevMutationCount);
+
+    const mcSaveRes = await client.callTool({
+      name: 'update_retirement_config',
+      arguments: {
+        dry_run: false,
+        sync_pot_balances: true,
+        upsert_pots: [
+          {
+            id: 'pot-vanguard',
+            withdrawal_tax_rate: 0,
+            taxable_fraction: 0,
+          },
+        ],
+        upsert_contributions: [
+          {
+            id: 'contrib-1',
+            monthly_amount: 4000,
+          },
+        ],
+      },
+    });
+    expect(mcSaveRes.isError).not.toBe(true);
+    const mcSave = JSON.parse(
+      (mcSaveRes.content as Array<{ text: string }>)[0].text,
+    );
+    expect(mcSave.saved).toBe(true);
+    expect(mcSave.config.pots[0]).toMatchObject({
+      starting_balance: 25000,
+      withdrawal_tax_rate: 0,
+      taxable_fraction: 0,
+    });
+    expect(mcSave.config.contributions[0].annual_amount).toBe(48000);
+
+    // 6. update_household_profile updates prefs AND syncs birth years into Monte Carlo config
+    const hhRes = await client.callTool({
+      name: 'update_household_profile',
+      arguments: {
+        user_birth_date: '1999-04-10',
+        spouse_name: 'Nicole',
+        spouse_birth_date: '2001-08-22',
+      },
+    });
+    expect(hhRes.isError).not.toBe(true);
+    const hh = JSON.parse((hhRes.content as Array<{ text: string }>)[0].text);
+    expect(hh.saved).toBe(true);
+    expect(hh.synced_to_monte_carlo).toBe(true);
+    expect(hh.updated_preferences).toMatchObject({
+      'csp-user-birth-date': '1999-04-10',
+      'csp-user-birth-year': '1999',
+      'csp-spouse-name': 'Nicole',
+      'csp-spouse-birth-date': '2001-08-22',
+      'csp-spouse-birth-year': '2001',
+    });
+
+    // Verify get_retirement_context reflects the unified household profile
+    const ctxAfterRes = await client.callTool({
+      name: 'get_retirement_context',
+      arguments: {},
+    });
+    const ctxAfter = JSON.parse(
+      (ctxAfterRes.content as Array<{ text: string }>)[0].text,
+    );
+    expect(ctxAfter.household).toMatchObject({
+      user_birth_date: '1999-04-10',
+      user_birth_year: 1999,
+      spouse_name: 'Nicole',
+      spouse_birth_date: '2001-08-22',
+      spouse_birth_year: 2001,
     });
 
     await client.close();

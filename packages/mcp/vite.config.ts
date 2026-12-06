@@ -13,7 +13,7 @@ export default defineConfig({
   },
   ssr: {
     target: 'node',
-    noExternal: [],
+    noExternal: ['@actual-app/core'],
     external: ['@actual-app/api', '@modelcontextprotocol/sdk', 'zod'],
   },
   build: {
