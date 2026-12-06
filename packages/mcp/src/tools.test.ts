@@ -342,6 +342,12 @@ function createFakeRunner() {
           is_income: false,
           categories: [
             { id: 'cat-groceries', name: 'Groceries', balance: 25000 },
+            { id: 'cat-transfer', name: 'Transfer', balance: 515700 },
+            {
+              id: 'cat-cc-pay',
+              name: 'Credit Card Payment',
+              balance: 80000,
+            },
           ],
         },
       ],
@@ -1740,6 +1746,200 @@ describe('MCP tools', () => {
 
     await client.close();
     await server.close();
+  });
+
+  it('handles timeAxis=year milestones/overrides, off-budget earmarked savings buckets, and local TZ reconciliation dates', async () => {
+    // 1. timeAxis === 'year' (currentAge: 2026, userBirthYear: 1999 -> age 27, calendar_year 2026, NOT 4025)
+    const { client, server } = await createConnectedClient(true);
+
+    const cfgRes = await client.callTool({
+      name: 'update_retirement_config',
+      arguments: {
+        time_axis: 'year',
+        current_age: 2026,
+        target_age: 2089,
+        user_birth_year: 1999,
+        spouse_birth_year: 2001,
+        retirement_year: 2051,
+        upsert_contributions: [
+          { id: 'contrib-1', from_age: 2026, to_age: 2051 },
+        ],
+        upsert_spending_phases: [{ id: 'phase-ret', from_age: 2051 }],
+      },
+    });
+    expect(cfgRes.isError).not.toBe(true);
+
+    const yearSimRes = await client.callTool({
+      name: 'run_retirement_simulation',
+      arguments: {
+        use_live_balances: true,
+        simulation_count: 200,
+        seed: 7,
+        overrides: {
+          retirement_age: 48, // 1999 + 48 = 2047
+          extra_lump_sums: [{ name: 'CA House', age: 2029, amount: 200000 }],
+        },
+      },
+    });
+    expect(yearSimRes.isError).not.toBe(true);
+    const yearSim = JSON.parse(
+      (yearSimRes.content as Array<{ text: string }>)[0].text,
+    );
+    expect(yearSim.assumptions).toMatchObject({
+      time_axis: 'year',
+      start_year: 2026,
+      end_year: 2089,
+      current_age: 27,
+      target_age: 90,
+      retirement_year: 2047,
+    });
+    expect(yearSim.milestones[0]).toMatchObject({
+      year_index: 0,
+      age: 27,
+      calendar_year: 2026,
+    });
+    expect(
+      yearSim.milestones.some(
+        (m: { calendar_year: number; age: number }) =>
+          m.calendar_year === 2047 && m.age === 48,
+      ),
+    ).toBe(true);
+
+    // 2. reconcile_account_balance defaults to local Pacific date (America/Los_Angeles / TZ)
+    const recDefaultDateRes = await client.callTool({
+      name: 'reconcile_account_balance',
+      arguments: {
+        account: 'Vanguard',
+        target_balance: 26000,
+        dry_run: true,
+      },
+    });
+    expect(recDefaultDateRes.isError).not.toBe(true);
+    const recDefaultDate = JSON.parse(
+      (recDefaultDateRes.content as Array<{ text: string }>)[0].text,
+    );
+    const expectedLocalDate = new Intl.DateTimeFormat('en-CA', {
+      timeZone: process.env.TZ || 'America/Los_Angeles',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(new Date());
+    expect(recDefaultDate.planned_transaction.date).toBe(expectedLocalDate);
+
+    await client.close();
+    await server.close();
+
+    // 3. get_liquidity_summary earmarks off-budget non-emergency savings buckets and excludes Transfer/Credit Card categories
+    const customApi = {
+      q: createFakeQueryBuilder,
+      getAccounts: async () => [
+        { id: 'a-chk', name: 'Checking', offbudget: false, closed: false },
+        {
+          id: 'a-ef',
+          name: 'Wealthfront - Emergency Fund',
+          offbudget: true,
+          closed: false,
+        },
+        {
+          id: 'a-tuition',
+          name: 'Wealthfront - Tuition',
+          offbudget: true,
+          closed: false,
+        },
+        {
+          id: 'a-tech',
+          name: 'Wealthfront - Tech',
+          offbudget: true,
+          closed: false,
+        },
+        { id: 'a-cc', name: 'Chase Sapphire', offbudget: false, closed: false },
+      ],
+      getAccountBalance: async (id: string) =>
+        ({
+          'a-chk': 500000, // $5,000
+          'a-ef': 2000000, // $20,000 (unencumbered emergency fund)
+          'a-tuition': 1000000, // $10,000 (off-budget earmarked)
+          'a-tech': 15800, // $158 (off-budget earmarked)
+          'a-cc': -200000, // -$2,000 credit card debt
+        })[id] ?? 0,
+      getPreferences: async () => ({
+        'csp-account-types': JSON.stringify({
+          'a-chk': 'savings',
+          'a-ef': 'savings',
+          'a-tuition': 'savings',
+          'a-tech': 'savings',
+          'a-cc': 'debt',
+        }),
+      }),
+      getBudgetMonth: async () => ({
+        categoryGroups: [
+          {
+            id: 'g-1',
+            name: 'System',
+            is_income: false,
+            categories: [
+              { id: 'c-tr', name: 'Transfer', balance: 515700 },
+              { id: 'c-cc', name: 'Credit Card Payment', balance: 120000 },
+              { id: 'c-tax', name: 'Taxes', balance: 100000 },
+            ],
+          },
+        ],
+      }),
+      getCspCategoryGroups: async () => [],
+      aqlQuery: async () => ({ data: [] }),
+    } as unknown as BudgetApi;
+
+    const customRunner: BudgetRunner = {
+      async withBudget(auth, fn) {
+        return await fn(customApi, {
+          syncId: auth.syncId,
+          lastSyncedAt: Date.now(),
+        });
+      },
+      shutdown: () => Promise.resolve(),
+    };
+    const liqServer = createActualMcpServer(customRunner, {
+      defaultAuth: {
+        serverURL: 'http://127.0.0.1:5006',
+        sessionToken: 'tok',
+        syncId: 'sync-1',
+      },
+      enableWrite: false,
+    });
+    const liqClient = new Client({ name: 'liq-test', version: '1.0.0' });
+    const [cT, sT] = InMemoryTransport.createLinkedPair();
+    await Promise.all([liqServer.connect(sT), liqClient.connect(cT)]);
+
+    const liqRes = await liqClient.callTool({
+      name: 'get_liquidity_summary',
+      arguments: {},
+    });
+    expect(liqRes.isError).not.toBe(true);
+    const liq = JSON.parse((liqRes.content as Array<{ text: string }>)[0].text);
+    // Gross cash = 5000 + 20000 + 10000 + 158 = 35158
+    // Short-term debt = 2000 -> Net cash = 33158
+    // Earmarked accounts = 10000 + 158 = 10158 (Emergency Fund NOT earmarked!)
+    // Earmarked categories = 1000 (Taxes only; Transfer & Credit Card Payment excluded!)
+    // Unencumbered = 33158 - 11158 = 22000
+    expect(liq.liquidity).toMatchObject({
+      gross_liquid_cash: 35158,
+      short_term_on_budget_debt: 2000,
+      net_cash_after_short_term_debt: 33158,
+      earmarked_accounts_total: 10158,
+      earmarked_categories_total: 1000,
+      earmarked_sinking_funds_total: 11158,
+      unencumbered_emergency_cash: 22000,
+    });
+    expect(liq.earmarked_accounts.map((a: { id: string }) => a.id)).toEqual([
+      'a-tuition',
+      'a-tech',
+    ]);
+    expect(liq.earmarked_categories.map((c: { id: string }) => c.id)).toEqual([
+      'c-tax',
+    ]);
+
+    await liqClient.close();
+    await liqServer.close();
   });
 
   it('handles stateless Streamable HTTP POST and returns 405 on GET', async () => {

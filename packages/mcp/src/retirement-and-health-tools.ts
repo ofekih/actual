@@ -74,37 +74,91 @@ const WITHDRAWAL_STRATEGY_SCHEMA = z.enum([
 
 const TAX_MODEL_SCHEMA = z.enum(['flat', 'bands']);
 
-const SINKING_FUND_KEYWORDS = [
-  'tuition',
-  'tax',
-  'wedding',
-  'vehicle',
-  'car',
-  'auto',
-  'travel',
-  'vacation',
-  'home',
-  'house',
-  'down payment',
-  'repair',
-  'maintenance',
-  'medical',
-  'health',
-  'gift',
-  'sinking',
-  'annual',
-  'insurance',
-  'property',
-  'escrow',
-  'education',
-];
+const TIMEPOINT_SCHEMA = z
+  .number()
+  .int()
+  .min(0)
+  .max(2200)
+  .describe(
+    'Age (e.g. 52) or calendar year (e.g. 2051); automatically converted to match the config timeAxis.',
+  );
+
+const SINKING_FUND_REGEX =
+  /\b(tuition|tax|taxes|wedding|vehicle|car|auto|travel|vacation|home|house|down\s*payment|repair|repairs|maintenance|medical|health|gift|gifts|sinking|annual|insurance|property|escrow|education|tech|electronics|furniture|baby|pet|moving)\b/i;
+
+const EXCLUDED_EARMARK_CATEGORY_REGEX =
+  /\b(transfer|transfers|credit\s*cards?|cc\s*payment|card\s*payment|n\/a|ignored|starting\s*balance|to\s*budget|off\s*budget)\b/i;
+
+const EMERGENCY_OR_GENERAL_CASH_REGEX =
+  /\b(emergency|checking|general|unallocated|main\s*savings|core\s*cash|buffer|reserve)\b/i;
+
+const DEFAULT_LOCAL_TIMEZONE = process.env.TZ || 'America/Los_Angeles';
 
 function round2(n: number): number {
   return Math.round(n * 100) / 100;
 }
 
-function todayIso(): string {
-  return new Date().toISOString().slice(0, 10);
+function todayLocalIso(
+  now = new Date(),
+  timeZone = DEFAULT_LOCAL_TIMEZONE,
+): string {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(now);
+}
+
+function isYearAxis(
+  config: Pick<MonteCarloConfig, 'timeAxis' | 'currentAge'>,
+): boolean {
+  return config.timeAxis === 'year' || config.currentAge >= 1900;
+}
+
+function toEngineTimepoint(
+  value: number,
+  config: Pick<MonteCarloConfig, 'timeAxis' | 'currentAge' | 'userBirthYear'>,
+  currentCalendarYear: number,
+): number {
+  const yearMode = isYearAxis(config);
+  if (yearMode) {
+    if (value >= 1900) return value;
+    if (config.userBirthYear != null && config.userBirthYear > 1900) {
+      return config.userBirthYear + value;
+    }
+    return value;
+  }
+  if (value >= 1900) {
+    if (config.userBirthYear != null && config.userBirthYear > 1900) {
+      return value - config.userBirthYear;
+    }
+    return config.currentAge + (value - currentCalendarYear);
+  }
+  return value;
+}
+
+function timepointToDisplay(
+  tp: number,
+  config: Pick<MonteCarloConfig, 'timeAxis' | 'currentAge' | 'userBirthYear'>,
+  currentCalendarYear: number,
+): { age: number | null; calendar_year: number } {
+  if (isYearAxis(config)) {
+    return {
+      age:
+        config.userBirthYear != null && config.userBirthYear > 1900
+          ? tp - config.userBirthYear
+          : null,
+      calendar_year: tp,
+    };
+  }
+  return {
+    age: tp,
+    calendar_year:
+      config.userBirthYear != null && config.userBirthYear > 1900
+        ? config.userBirthYear + tp
+        : currentCalendarYear + (tp - config.currentAge),
+  };
 }
 
 function parseTimestampMs(
@@ -589,7 +643,7 @@ export function registerHealthAndSimulationReadTools(
     {
       title: 'Get Liquidity & Emergency Runway Summary',
       description:
-        'Separates gross liquid cash (checking/savings) from short-term on-budget credit card debt and earmarked sinking-fund envelopes, then calculates true unencumbered emergency cash and runway in months against trailing CSP living expenses.',
+        'Separates gross liquid cash (checking/savings) from short-term on-budget credit card debt, earmarked off-budget sinking-fund savings accounts (e.g. Tuition, Taxes, Wedding, Vehicle), and earmarked on-budget envelopes, then calculates true unencumbered emergency cash and runway in months against trailing CSP living expenses.',
       inputSchema: {
         trailing_months: z
           .number()
@@ -600,17 +654,28 @@ export function registerHealthAndSimulationReadTools(
           .describe(
             'Number of trailing months to average for CSP Fixed Costs & Guilt-Free living expenses (default: 3).',
           ),
+        earmarked_accounts: z
+          .array(z.string())
+          .optional()
+          .describe(
+            'Optional list of liquid cash account names or IDs to treat as earmarked sinking funds (e.g. ["Tuition", "Taxes", "Wedding"]). When omitted, automatically treats off-budget savings accounts whose names are not Emergency Fund / general cash as earmarked.',
+          ),
         earmarked_categories: z
           .array(z.string())
           .optional()
           .describe(
-            'Optional list of budget category names or IDs to treat as earmarked sinking funds (e.g. ["Taxes", "Wedding", "Vehicle"]). When omitted, auto-detects sinking-fund categories by name and also returns all positive-balance categories.',
+            'Optional list of on-budget category names or IDs to treat as earmarked sinking funds. When omitted, auto-detects sinking-fund categories by name (excluding Transfers, Credit Cards, and N/A) and also returns all positive-balance categories.',
           ),
         budget_id: budgetIdSchema,
       },
       annotations: READ_ONLY_ANNOTATIONS,
     },
-    async ({ trailing_months = 3, earmarked_categories, budget_id }) => {
+    async ({
+      trailing_months = 3,
+      earmarked_accounts,
+      earmarked_categories,
+      budget_id,
+    }) => {
       try {
         const auth = resolveAuthForBudget(context, budget_id);
         return await runner.withBudget(auth, async (actualApi, meta) => {
@@ -648,6 +713,7 @@ export function registerHealthAndSimulationReadTools(
             name: string;
             offbudget: boolean;
             balance: number;
+            balanceCents: number;
           }> = [];
           const shortTermDebtAccounts: Array<{
             id: string;
@@ -675,6 +741,7 @@ export function registerHealthAndSimulationReadTools(
                   name: acc.name,
                   offbudget: Boolean(acc.offbudget),
                   balance: centsToAmount(balCents),
+                  balanceCents: balCents,
                 });
               }
             } else if (!acc.offbudget) {
@@ -694,12 +761,35 @@ export function registerHealthAndSimulationReadTools(
                   name: acc.name,
                   offbudget: false,
                   balance: centsToAmount(balCents),
+                  balanceCents: balCents,
                 });
               }
             }
           });
 
-          // Inspect envelope balances for earmarked sinking funds
+          // Classify earmarked off-budget savings buckets (e.g. Wealthfront Tuition/Taxes/Wedding/Vehicle/Tech)
+          const explicitAcctMatchers = earmarked_accounts?.map(s =>
+            s.trim().toLowerCase(),
+          );
+          const earmarkedAccountItems = liquidCashAccounts.filter(acc => {
+            if (explicitAcctMatchers && explicitAcctMatchers.length > 0) {
+              return explicitAcctMatchers.some(
+                m =>
+                  acc.id.toLowerCase() === m ||
+                  acc.name.toLowerCase() === m ||
+                  acc.name.toLowerCase().includes(m),
+              );
+            }
+            if (!acc.offbudget) return false;
+            if (EMERGENCY_OR_GENERAL_CASH_REGEX.test(acc.name)) return false;
+            return true;
+          });
+          const earmarkedAccountsCents = earmarkedAccountItems.reduce(
+            (sum, a) => sum + a.balanceCents,
+            0,
+          );
+
+          // Inspect on-budget envelope balances for earmarked sinking funds
           const monthGroups =
             (budgetMonth as unknown as { categoryGroups?: BudgetMonthGroup[] })
               ?.categoryGroups ?? [];
@@ -732,7 +822,7 @@ export function registerHealthAndSimulationReadTools(
           const explicitMatchers = earmarked_categories?.map(s =>
             s.trim().toLowerCase(),
           );
-          const earmarkedItems = positiveCategories.filter(cat => {
+          const earmarkedCategoryItems = positiveCategories.filter(cat => {
             if (explicitMatchers && explicitMatchers.length > 0) {
               return explicitMatchers.some(
                 m =>
@@ -741,14 +831,17 @@ export function registerHealthAndSimulationReadTools(
                   cat.name.toLowerCase().includes(m),
               );
             }
-            const combined = `${cat.group_name} ${cat.name}`.toLowerCase();
-            return SINKING_FUND_KEYWORDS.some(kw => combined.includes(kw));
+            const combined = `${cat.group_name} ${cat.name}`;
+            if (EXCLUDED_EARMARK_CATEGORY_REGEX.test(combined)) return false;
+            return SINKING_FUND_REGEX.test(combined);
           });
 
-          const earmarkedCents = earmarkedItems.reduce(
+          const earmarkedCategoriesCents = earmarkedCategoryItems.reduce(
             (sum, c) => sum + c.balanceCents,
             0,
           );
+          const earmarkedTotalCents =
+            earmarkedAccountsCents + earmarkedCategoriesCents;
 
           // Trailing CSP living expenses
           const txRes = (await actualApi.aqlQuery(
@@ -800,7 +893,11 @@ export function registerHealthAndSimulationReadTools(
           const grossLiquidCash = centsToAmount(grossLiquidCashCents);
           const shortTermDebt = centsToAmount(shortTermDebtCents);
           const netCashAfterDebt = round2(grossLiquidCash - shortTermDebt);
-          const earmarkedTotal = centsToAmount(earmarkedCents);
+          const earmarkedAccountsTotal = centsToAmount(earmarkedAccountsCents);
+          const earmarkedCategoriesTotal = centsToAmount(
+            earmarkedCategoriesCents,
+          );
+          const earmarkedTotal = centsToAmount(earmarkedTotalCents);
           const unencumberedCash = round2(netCashAfterDebt - earmarkedTotal);
 
           return toJsonContent(
@@ -811,11 +908,14 @@ export function registerHealthAndSimulationReadTools(
                 gross_liquid_cash: grossLiquidCash,
                 short_term_on_budget_debt: shortTermDebt,
                 net_cash_after_short_term_debt: netCashAfterDebt,
+                earmarked_accounts_total: earmarkedAccountsTotal,
+                earmarked_categories_total: earmarkedCategoriesTotal,
                 earmarked_sinking_funds_total: earmarkedTotal,
                 earmarked_selection_mode:
-                  explicitMatchers && explicitMatchers.length > 0
+                  (explicitMatchers && explicitMatchers.length > 0) ||
+                  (explicitAcctMatchers && explicitAcctMatchers.length > 0)
                     ? 'explicit'
-                    : 'auto_detected_keywords',
+                    : 'auto_detected',
                 unencumbered_emergency_cash: unencumberedCash,
                 total_net_worth: netWorth.totalNetWorth,
               },
@@ -838,9 +938,24 @@ export function registerHealthAndSimulationReadTools(
                     ? round2(netCashAfterDebt / monthlyLivingAvg)
                     : null,
               },
-              liquid_cash_accounts: liquidCashAccounts,
+              liquid_cash_accounts: liquidCashAccounts.map(
+                ({ id, name, offbudget, balance }) => ({
+                  id,
+                  name,
+                  offbudget,
+                  balance,
+                }),
+              ),
               short_term_debt_accounts: shortTermDebtAccounts,
-              earmarked_categories: earmarkedItems.map(
+              earmarked_accounts: earmarkedAccountItems.map(
+                ({ id, name, offbudget, balance }) => ({
+                  id,
+                  name,
+                  offbudget,
+                  balance,
+                }),
+              ),
+              earmarked_categories: earmarkedCategoryItems.map(
                 ({ id, name, group_name, balance }) => ({
                   id,
                   name,
@@ -905,16 +1020,25 @@ export function registerHealthAndSimulationReadTools(
           ),
         overrides: z
           .object({
-            current_age: z.number().int().min(18).max(100).optional(),
-            target_age: z.number().int().min(25).max(120).optional(),
+            current_age: TIMEPOINT_SCHEMA.optional(),
+            target_age: TIMEPOINT_SCHEMA.optional(),
             retirement_age: z
               .number()
               .int()
-              .min(25)
+              .min(20)
               .max(100)
               .optional()
               .describe(
-                'What-if retirement age. Updates retirementYear and shifts contributions/spending phases anchored to the previous retirement age.',
+                'What-if retirement age (e.g. 48 or 52). Updates retirementYear and shifts contributions/spending phases anchored to the previous retirement age/year.',
+              ),
+            retirement_year: z
+              .number()
+              .int()
+              .min(2020)
+              .max(2150)
+              .optional()
+              .describe(
+                'What-if retirement calendar year (e.g. 2047). Updates retirementYear and shifts contributions/spending phases anchored to the previous retirement age/year.',
               ),
             annual_spending: z
               .number()
@@ -967,13 +1091,7 @@ export function registerHealthAndSimulationReadTools(
                   return_std_dev: z.number().min(0).optional(),
                   withdrawal_tax_rate: z.number().min(0).max(0.8).optional(),
                   taxable_fraction: z.number().min(0).max(1).optional(),
-                  access_age: z
-                    .number()
-                    .int()
-                    .min(18)
-                    .max(100)
-                    .nullable()
-                    .optional(),
+                  access_age: TIMEPOINT_SCHEMA.nullable().optional(),
                 }),
               )
               .optional(),
@@ -988,8 +1106,8 @@ export function registerHealthAndSimulationReadTools(
                     .min(0)
                     .optional()
                     .describe('Annual contribution in major currency units.'),
-                  from_age: z.number().int().nullable().optional(),
-                  to_age: z.number().int().nullable().optional(),
+                  from_age: TIMEPOINT_SCHEMA.nullable().optional(),
+                  to_age: TIMEPOINT_SCHEMA.nullable().optional(),
                 }),
               )
               .optional(),
@@ -997,7 +1115,9 @@ export function registerHealthAndSimulationReadTools(
               .array(
                 z.object({
                   name: z.string(),
-                  age: z.number().int().min(18).max(120),
+                  age: TIMEPOINT_SCHEMA.describe(
+                    'Age (e.g. 30) or calendar year (e.g. 2029) when the lump sum occurs.',
+                  ),
                   amount: z
                     .number()
                     .min(0)
@@ -1019,8 +1139,8 @@ export function registerHealthAndSimulationReadTools(
               .array(
                 z.object({
                   name: z.string(),
-                  from_age: z.number().int().nullable().optional(),
-                  to_age: z.number().int().nullable().optional(),
+                  from_age: TIMEPOINT_SCHEMA.nullable().optional(),
+                  to_age: TIMEPOINT_SCHEMA.nullable().optional(),
                   annual_amount: z
                     .number()
                     .min(0)
@@ -1086,47 +1206,70 @@ export function registerHealthAndSimulationReadTools(
 
           const appliedOverrides: string[] = [];
           const currentCalendarYear = new Date().getFullYear();
-          const priorRetirementAge =
-            simConfig.retirementYear && simConfig.userBirthYear
-              ? simConfig.retirementYear - simConfig.userBirthYear
-              : simConfig.retirementYear
-                ? simConfig.currentAge +
-                  (simConfig.retirementYear - currentCalendarYear)
-                : null;
+          const yearMode = isYearAxis(simConfig);
+          const priorRetTimepoint =
+            simConfig.retirementYear != null
+              ? toEngineTimepoint(
+                  simConfig.retirementYear,
+                  simConfig,
+                  currentCalendarYear,
+                )
+              : null;
 
           if (overrides) {
             if (overrides.current_age !== undefined) {
-              simConfig.currentAge = overrides.current_age;
+              simConfig.currentAge = toEngineTimepoint(
+                overrides.current_age,
+                simConfig,
+                currentCalendarYear,
+              );
               appliedOverrides.push(`current_age=${overrides.current_age}`);
             }
             if (overrides.target_age !== undefined) {
-              simConfig.targetAge = overrides.target_age;
+              simConfig.targetAge = toEngineTimepoint(
+                overrides.target_age,
+                simConfig,
+                currentCalendarYear,
+              );
               appliedOverrides.push(`target_age=${overrides.target_age}`);
             }
-            if (overrides.retirement_age !== undefined) {
-              const targetRetAge = overrides.retirement_age;
-              const nextRetYear = simConfig.userBirthYear
-                ? simConfig.userBirthYear + targetRetAge
-                : currentCalendarYear + (targetRetAge - simConfig.currentAge);
+            if (
+              overrides.retirement_age !== undefined ||
+              overrides.retirement_year !== undefined
+            ) {
+              const targetRetTp =
+                overrides.retirement_year !== undefined
+                  ? toEngineTimepoint(
+                      overrides.retirement_year,
+                      simConfig,
+                      currentCalendarYear,
+                    )
+                  : toEngineTimepoint(
+                      overrides.retirement_age!,
+                      simConfig,
+                      currentCalendarYear,
+                    );
+              const { calendar_year: nextRetYear, age: nextRetAge } =
+                timepointToDisplay(targetRetTp, simConfig, currentCalendarYear);
               simConfig.retirementYear = nextRetYear;
 
-              if (priorRetirementAge !== null) {
+              if (priorRetTimepoint !== null) {
                 for (const contrib of simConfig.contributions) {
                   if (
-                    contrib.toAge === priorRetirementAge ||
-                    contrib.toAge === priorRetirementAge - 1
+                    contrib.toAge === priorRetTimepoint ||
+                    contrib.toAge === priorRetTimepoint - 1
                   ) {
-                    contrib.toAge = targetRetAge;
+                    contrib.toAge = targetRetTp;
                   }
                 }
                 for (const phase of simConfig.spendingPhases) {
-                  if (phase.fromAge === priorRetirementAge) {
-                    phase.fromAge = targetRetAge;
+                  if (phase.fromAge === priorRetTimepoint) {
+                    phase.fromAge = targetRetTp;
                   }
                 }
               }
               appliedOverrides.push(
-                `retirement_age=${targetRetAge} (year ${nextRetYear})`,
+                `retirement=${nextRetAge !== null ? `age ${nextRetAge} / ` : ''}year ${nextRetYear}`,
               );
             }
             if (overrides.annual_spending !== undefined) {
@@ -1202,7 +1345,14 @@ export function registerHealthAndSimulationReadTools(
                 pot.taxableFraction = po.taxable_fraction;
               }
               if (po.access_age !== undefined) {
-                pot.accessAge = po.access_age;
+                pot.accessAge =
+                  po.access_age !== null
+                    ? toEngineTimepoint(
+                        po.access_age,
+                        simConfig,
+                        currentCalendarYear,
+                      )
+                    : null;
               }
               appliedOverrides.push(`pot_override:${pot.name || pot.id}`);
             }
@@ -1218,15 +1368,38 @@ export function registerHealthAndSimulationReadTools(
               if (co.annual_amount !== undefined) {
                 contrib.annualAmount = amountToCents(co.annual_amount);
               }
-              if (co.from_age !== undefined) contrib.fromAge = co.from_age;
-              if (co.to_age !== undefined) contrib.toAge = co.to_age;
+              if (co.from_age !== undefined) {
+                contrib.fromAge =
+                  co.from_age !== null
+                    ? toEngineTimepoint(
+                        co.from_age,
+                        simConfig,
+                        currentCalendarYear,
+                      )
+                    : null;
+              }
+              if (co.to_age !== undefined) {
+                contrib.toAge =
+                  co.to_age !== null
+                    ? toEngineTimepoint(
+                        co.to_age,
+                        simConfig,
+                        currentCalendarYear,
+                      )
+                    : null;
+              }
               appliedOverrides.push(
                 `contribution_override:${contrib.name || contrib.id}`,
               );
             }
             for (const ls of overrides.extra_lump_sums ?? []) {
+              const lsTp = toEngineTimepoint(
+                ls.age,
+                simConfig,
+                currentCalendarYear,
+              );
               const nextLs: MonteCarloLumpSum = {
-                ...createMonteCarloLumpSum(`whatif-ls-${randomUUID()}`, ls.age),
+                ...createMonteCarloLumpSum(`whatif-ls-${randomUUID()}`, lsTp),
                 name: ls.name,
                 amount: amountToCents(ls.amount),
                 sourcePotId: ls.source_pot
@@ -1238,15 +1411,29 @@ export function registerHealthAndSimulationReadTools(
               };
               simConfig.lumpSums.push(nextLs);
               appliedOverrides.push(
-                `extra_lump_sum:${ls.name}@age${ls.age}(${ls.amount})`,
+                `extra_lump_sum:${ls.name}@${lsTp}(${ls.amount})`,
               );
             }
             for (const inc of overrides.extra_income_streams ?? []) {
               const nextInc: MonteCarloIncomeStream = {
                 ...createMonteCarloIncomeStream(`whatif-inc-${randomUUID()}`),
                 name: inc.name,
-                fromAge: inc.from_age ?? null,
-                toAge: inc.to_age ?? null,
+                fromAge:
+                  inc.from_age != null
+                    ? toEngineTimepoint(
+                        inc.from_age,
+                        simConfig,
+                        currentCalendarYear,
+                      )
+                    : null,
+                toAge:
+                  inc.to_age != null
+                    ? toEngineTimepoint(
+                        inc.to_age,
+                        simConfig,
+                        currentCalendarYear,
+                      )
+                    : null,
                 annualAmount: amountToCents(inc.annual_amount),
                 taxRate: inc.tax_rate ?? 0,
                 taxableFraction: inc.taxable_fraction ?? 1,
@@ -1273,9 +1460,13 @@ export function registerHealthAndSimulationReadTools(
 
           const finalBand =
             result.percentileBands[result.percentileBands.length - 1];
-          const retAgeForMilestone =
-            simConfig.retirementYear && simConfig.userBirthYear
-              ? simConfig.retirementYear - simConfig.userBirthYear
+          const retTpForMilestone =
+            simConfig.retirementYear != null
+              ? toEngineTimepoint(
+                  simConfig.retirementYear,
+                  simConfig,
+                  currentCalendarYear,
+                )
               : null;
 
           const milestones = result.percentileBands
@@ -1284,24 +1475,53 @@ export function registerHealthAndSimulationReadTools(
                 band.year === 0 ||
                 band.year === horizonYears ||
                 band.year % 5 === 0 ||
-                (retAgeForMilestone !== null &&
-                  simConfig.currentAge + band.year === retAgeForMilestone),
+                (retTpForMilestone !== null &&
+                  simConfig.currentAge + band.year === retTpForMilestone),
             )
-            .map(band => ({
-              year_index: band.year,
-              age: simConfig.currentAge + band.year,
-              calendar_year: simConfig.userBirthYear
-                ? simConfig.userBirthYear + simConfig.currentAge + band.year
-                : currentCalendarYear + band.year,
-              p10: centsToAmount(Math.round(band.p10)),
-              p25: centsToAmount(Math.round(band.p25)),
-              p50: centsToAmount(Math.round(band.p50)),
-              p75: centsToAmount(Math.round(band.p75)),
-              p90: centsToAmount(Math.round(band.p90)),
-              depletion_probability_pct: roundPct(
-                (result.depletionProbabilityByYear[band.year] ?? 0) * 100,
-              ),
-            }));
+            .map(band => {
+              const tp = simConfig.currentAge + band.year;
+              const { age, calendar_year } = timepointToDisplay(
+                tp,
+                simConfig,
+                currentCalendarYear,
+              );
+              return {
+                year_index: band.year,
+                age,
+                calendar_year,
+                p10: centsToAmount(Math.round(band.p10)),
+                p25: centsToAmount(Math.round(band.p25)),
+                p50: centsToAmount(Math.round(band.p50)),
+                p75: centsToAmount(Math.round(band.p75)),
+                p90: centsToAmount(Math.round(band.p90)),
+                depletion_probability_pct: roundPct(
+                  (result.depletionProbabilityByYear[band.year] ?? 0) * 100,
+                ),
+              };
+            });
+
+          const startDisplay = timepointToDisplay(
+            simConfig.currentAge,
+            simConfig,
+            currentCalendarYear,
+          );
+          const endDisplay = timepointToDisplay(
+            simConfig.targetAge,
+            simConfig,
+            currentCalendarYear,
+          );
+          const formatDepletion = (yearIdx: number | null) =>
+            yearIdx !== null
+              ? timepointToDisplay(
+                  simConfig.currentAge + yearIdx - 1,
+                  simConfig,
+                  currentCalendarYear,
+                )
+              : null;
+
+          const medianDep = formatDepletion(result.medianDepletionYear);
+          const earliestDep = formatDepletion(result.earliestDepletionYear);
+          const latestDep = formatDepletion(result.latestDepletionYear);
 
           const startingTotalCents = simConfig.pots.reduce(
             (sum, p) => sum + (p.isSurplus ? 0 : p.startingBalance),
@@ -1315,8 +1535,11 @@ export function registerHealthAndSimulationReadTools(
               live_balance_adjustments: liveBalanceDiffs,
               applied_overrides: appliedOverrides,
               assumptions: {
-                current_age: simConfig.currentAge,
-                target_age: simConfig.targetAge,
+                time_axis: yearMode ? 'year' : 'age',
+                start_year: startDisplay.calendar_year,
+                end_year: endDisplay.calendar_year,
+                current_age: startDisplay.age,
+                target_age: endDisplay.age,
                 horizon_years: horizonYears,
                 retirement_year: simConfig.retirementYear ?? null,
                 return_model: simConfig.returnModel,
@@ -1352,18 +1575,12 @@ export function registerHealthAndSimulationReadTools(
                   ),
                 ),
                 depletion: {
-                  median_depletion_age:
-                    result.medianDepletionYear !== null
-                      ? simConfig.currentAge + result.medianDepletionYear - 1
-                      : null,
-                  earliest_depletion_age:
-                    result.earliestDepletionYear !== null
-                      ? simConfig.currentAge + result.earliestDepletionYear - 1
-                      : null,
-                  latest_depletion_age:
-                    result.latestDepletionYear !== null
-                      ? simConfig.currentAge + result.latestDepletionYear - 1
-                      : null,
+                  median_depletion_age: medianDep?.age ?? null,
+                  median_depletion_year: medianDep?.calendar_year ?? null,
+                  earliest_depletion_age: earliestDep?.age ?? null,
+                  earliest_depletion_year: earliestDep?.calendar_year ?? null,
+                  latest_depletion_age: latestDep?.age ?? null,
+                  latest_depletion_year: latestDep?.calendar_year ?? null,
                 },
               },
               milestones,
@@ -1401,7 +1618,7 @@ export function registerHealthAndRetirementWriteTools(
           .string()
           .optional()
           .describe(
-            'Optional YYYY-MM-DD date for the adjustment transaction (default: today).',
+            'Optional YYYY-MM-DD date for the adjustment transaction (default: today in America/Los_Angeles / TZ).',
           ),
         payee_name: z
           .string()
@@ -1438,7 +1655,7 @@ export function registerHealthAndRetirementWriteTools(
       budget_id,
     }) => {
       try {
-        const txDate = date ?? todayIso();
+        const txDate = date ?? todayLocalIso();
         if (!isValidDate(txDate)) {
           throw new Error(`Invalid date "${txDate}". Expected YYYY-MM-DD.`);
         }
@@ -1558,8 +1775,8 @@ export function registerHealthAndRetirementWriteTools(
           .describe(
             'Refresh every linked Monte Carlo pot startingBalance from live Actual account balances.',
           ),
-        current_age: z.number().int().min(18).max(100).optional(),
-        target_age: z.number().int().min(25).max(120).optional(),
+        current_age: TIMEPOINT_SCHEMA.optional(),
+        target_age: TIMEPOINT_SCHEMA.optional(),
         retirement_year: z
           .number()
           .int()
@@ -1626,13 +1843,7 @@ export function registerHealthAndRetirementWriteTools(
               allocation_cash: z.number().min(0).max(1).optional(),
               expected_return_mean: z.number().optional(),
               return_std_dev: z.number().min(0).optional(),
-              access_age: z
-                .number()
-                .int()
-                .min(18)
-                .max(100)
-                .nullable()
-                .optional(),
+              access_age: TIMEPOINT_SCHEMA.nullable().optional(),
               withdrawal_tax_rate: z.number().min(0).max(0.8).optional(),
               taxable_fraction: z.number().min(0).max(1).optional(),
               annual_fee_fixed: z.number().min(0).optional(),
@@ -1724,7 +1935,7 @@ export function registerHealthAndRetirementWriteTools(
             z.object({
               id: z.string().optional(),
               name: z.string().optional(),
-              age: z.number().int().min(18).max(120).optional(),
+              age: TIMEPOINT_SCHEMA.optional(),
               amount: z
                 .number()
                 .min(0)
