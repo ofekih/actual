@@ -48,6 +48,7 @@ type ExternalLinkProps = {
   linkColor?: keyof typeof externalLinkColors;
   onClick?: MouseEventHandler;
   className?: string;
+  style?: CSSProperties;
 };
 
 const ExternalLink = ({
@@ -56,6 +57,7 @@ const ExternalLink = ({
   linkColor = 'blue',
   onClick,
   className,
+  style,
 }: ExternalLinkProps) => {
   return (
     // we can't use <ExternalLink /> here for obvious reasons
@@ -63,7 +65,7 @@ const ExternalLink = ({
       href={to ?? ''}
       target="_blank"
       rel="noopener noreferrer"
-      style={{ color: externalLinkColors[linkColor] }}
+      style={{ color: externalLinkColors[linkColor], ...style }}
       className={className}
       onClick={onClick}
     >

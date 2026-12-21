@@ -2,13 +2,16 @@ import { useEffect, useRef, useState } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
 
 import { Button } from '@actual-app/components/button';
+import { styles } from '@actual-app/components/styles';
 import { Text } from '@actual-app/components/text';
 import { theme } from '@actual-app/components/theme';
 import { spacing } from '@actual-app/components/tokens';
 import { View } from '@actual-app/components/view';
 import { sendCatch } from '@actual-app/core/platform/client/connection';
 import type { McpClientConnection } from '@actual-app/core/server/auth/mcp-clients';
+import { css } from '@emotion/css';
 
+import { Link } from '#components/common/Link';
 import { useServerURL } from '#components/ServerContext';
 
 import { SettingsGroup } from './SettingsGroup';
@@ -22,6 +25,11 @@ function buildMcpUrl(serverURL: string): string {
     return `${trimmed}/mcp`;
   }
   return `${window.location.origin}/mcp`;
+}
+
+function buildGeminiConnectorUrl(mcpUrl: string): string {
+  const encodedUrl = encodeURIComponent(mcpUrl).replace(/^(https?)%3A/i, '$1:');
+  return `https://gemini.google.com/customize/connectors?mcp_url=${encodedUrl}`;
 }
 
 function hasWriteScope(scope: string): boolean {
@@ -67,6 +75,7 @@ export function McpSettings() {
   }
 
   const mcpUrl = buildMcpUrl(serverURL);
+  const geminiConnectorUrl = buildGeminiConnectorUrl(mcpUrl);
   const antigravityConfig = JSON.stringify(
     {
       mcpServers: {
@@ -128,9 +137,9 @@ export function McpSettings() {
 
   return (
     <SettingsGroup
-      title={t('MCP Server (Claude & Antigravity)')}
+      title={t('MCP Server (Gemini, Claude & Antigravity)')}
       description={t(
-        'Connect Claude or Antigravity to query your accounts, transactions, net worth, retirement context, and Conscious Spending Plan — with optional write access chosen per client during sign-in.',
+        'Connect Gemini, Claude, or Antigravity to query your accounts, transactions, net worth, retirement context, and Conscious Spending Plan — with optional write access chosen per client during sign-in.',
       )}
     >
       <SettingsRow
@@ -265,6 +274,42 @@ export function McpSettings() {
           )
         )}
       </SettingsRow>
+
+      <SettingsRow
+        title={t('Gemini (gemini.google.com)')}
+        description={t(
+          'Open Gemini with this MCP server pre-filled, click Connect, choose Read-only or Read & Write, and authorize with your Actual server password.',
+        )}
+        control={
+          <Link
+            variant="external"
+            to={geminiConnectorUrl}
+            style={{ color: theme.buttonPrimaryText }}
+            className={css({
+              alignItems: 'center',
+              justifyContent: 'center',
+              flexShrink: 0,
+              padding: '5px 10px',
+              margin: 0,
+              overflow: 'hidden',
+              display: 'inline-flex',
+              borderRadius: 4,
+              backgroundColor: theme.buttonPrimaryBackground,
+              border: `1px solid ${theme.buttonPrimaryBorder}`,
+              textDecoration: 'none',
+              transition: 'box-shadow .25s',
+              WebkitAppRegion: 'no-drag',
+              ...styles.smallText,
+              '&:hover': {
+                ...styles.shadow,
+                backgroundColor: theme.buttonPrimaryBackgroundHover,
+              },
+            })}
+          >
+            <Trans>Connect in Gemini</Trans>
+          </Link>
+        }
+      />
 
       <SettingsRow
         title={t('Claude (claude.ai, Desktop & Mobile)')}
